@@ -27,6 +27,7 @@ const FORBIDDEN_ATTRIBUTE_NAMES = new Set([
     'data-file-name',
     'data-file-path',
     'data-server-name',
+    'data-username',
     'data-user-name',
 ]);
 

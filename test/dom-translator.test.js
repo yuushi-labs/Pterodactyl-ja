@@ -40,6 +40,14 @@ test('does not translate file names or paths', () => {
     assert.equal(translateLabel('Files', filePath), 'Files');
 });
 
+test('does not translate server names or user names', () => {
+    const serverName = { tagName: 'BUTTON', className: 'server-name' };
+    const userName = { tagName: 'BUTTON', attributes: { 'data-username': 'true' } };
+
+    assert.equal(translateLabel('Dashboard', serverName), 'Dashboard');
+    assert.equal(translateLabel('Account', userName), 'Account');
+});
+
 test('translates safe placeholders but never input values', () => {
     assert.equal(
         translateLabel('Search servers', { tagName: 'INPUT' }, 'placeholder'),
