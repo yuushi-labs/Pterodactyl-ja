@@ -449,6 +449,216 @@ test('claims only body-level portals and releases portals detached from the DOM'
     }
 });
 
+test('releases a portal removed from inside its body-level host', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    class TestMutationObserver {
+        static instances = [];
+
+        constructor(callback) {
+            this.callback = callback;
+            this.targets = [];
+            this.disconnected = false;
+            TestMutationObserver.instances.push(this);
+        }
+
+        observe(target) {
+            this.targets.push(target);
+        }
+
+        disconnect() {
+            this.disconnected = true;
+        }
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const body = {
+        tagName: 'BODY',
+        className: '',
+        attributes: [],
+        parentElement: null,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const root = {
+        parentElement: null,
+        ownerDocument: { body },
+        contains: (element) => element === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const dialog = makeElement('DIV', null, root, {
+        texts: [],
+        matchesText: false,
+        matchesAttribute: false,
+        values: { role: 'dialog' },
+    });
+    dialog.isConnected = true;
+    const heading = makeElement('H2', dialog, root, {
+        text: 'New file',
+        matchesText: true,
+        matchesAttribute: false,
+    });
+    dialog.querySelectorAll = (selector) =>
+        selector === '[role="dialog"],[role="tooltip"]' ? [] : [heading];
+    const host = {
+        tagName: 'DIV',
+        nodeType: 1,
+        className: '',
+        attributes: [],
+        parentElement: body,
+        matches: () => false,
+        querySelectorAll: (selector) => (selector === '[role="dialog"],[role="tooltip"]' ? [dialog] : []),
+    };
+    dialog.parentElement = host;
+
+    try {
+        const stop = translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        const [pageObserver] = TestMutationObserver.instances;
+
+        pageObserver.callback([{ type: 'childList', target: body, addedNodes: [host], removedNodes: [] }]);
+        assert.equal(heading.textNode.nodeValue, translations['server.files.newFile']);
+        // The host's child-list observer is created before the portal's own observer.
+        const hostObserver = TestMutationObserver.instances[1];
+        const portalObserver = TestMutationObserver.instances[2];
+        assert.deepEqual(hostObserver.targets, [host]);
+        assert.deepEqual(portalObserver.targets, [dialog]);
+
+        // The portal is removed from the host, while the host itself stays under <body>.
+        dialog.isConnected = false;
+        hostObserver.callback([{ type: 'childList', target: host, addedNodes: [], removedNodes: [dialog] }]);
+        assert.equal(portalObserver.disconnected, true);
+        assert.equal(hostObserver.disconnected, true);
+        stop();
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+test('releases portal observers created by an earlier registration of the same root', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    class TestMutationObserver {
+        static instances = [];
+
+        constructor(callback) {
+            this.callback = callback;
+            this.targets = [];
+            this.disconnected = false;
+            TestMutationObserver.instances.push(this);
+        }
+
+        observe(target) {
+            this.targets.push(target);
+        }
+
+        disconnect() {
+            this.disconnected = true;
+        }
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const body = {
+        tagName: 'BODY',
+        className: '',
+        attributes: [],
+        parentElement: null,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const root = {
+        parentElement: null,
+        ownerDocument: { body },
+        contains: (element) => element === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const dialog = makeElement('DIV', body, root, {
+        texts: [],
+        matchesText: false,
+        matchesAttribute: false,
+        values: { role: 'dialog' },
+    });
+    dialog.isConnected = true;
+    const heading = makeElement('H2', dialog, root, {
+        text: 'New file',
+        matchesText: true,
+        matchesAttribute: false,
+    });
+    dialog.querySelectorAll = (selector) =>
+        selector === '[role="dialog"],[role="tooltip"]' ? [] : [heading];
+
+    try {
+        const stopFirst = translateWithin(root);
+        const stopSecond = translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        const [pageObserver] = TestMutationObserver.instances;
+        pageObserver.callback([{ type: 'childList', target: body, addedNodes: [dialog], removedNodes: [] }]);
+        const portalObserver = TestMutationObserver.instances[TestMutationObserver.instances.length - 1];
+        assert.equal(heading.textNode.nodeValue, translations['server.files.newFile']);
+        assert.deepEqual(portalObserver.targets, [dialog]);
+
+        stopFirst();
+        assert.equal(portalObserver.disconnected, false);
+        stopSecond();
+        assert.equal(pageObserver.disconnected, true);
+        assert.equal(portalObserver.disconnected, true);
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+test('translates body-level descendants when the root itself is body', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    class TestMutationObserver {
+        static instances = [];
+
+        constructor(callback) {
+            this.callback = callback;
+            this.targets = [];
+            TestMutationObserver.instances.push(this);
+        }
+
+        observe(target) {
+            this.targets.push(target);
+        }
+
+        disconnect() {}
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const root = {
+        tagName: 'BODY',
+        className: '',
+        attributes: [],
+        parentElement: null,
+        matches: () => false,
+        querySelectorAll: () => [],
+        contains: (element) => element === root || element.root === root,
+        ownerDocument: null,
+    };
+    root.ownerDocument = { body: root };
+    const added = makeElement('BUTTON', root, root, {
+        text: 'Save',
+        matchesText: true,
+        matchesAttribute: false,
+    });
+
+    try {
+        const stop = translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        const [observer] = TestMutationObserver.instances;
+        assert.deepEqual(observer.targets, [root]);
+        observer.callback([{ type: 'childList', target: root, addedNodes: [added], removedNodes: [] }]);
+        assert.equal(added.textNode.nodeValue, translations['common.save']);
+        stop();
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
 test('does not translate startup-variable placeholders or native option values', () => {
     assert.equal(
         translateLabel('Name', { tagName: 'INPUT', attributes: { name: 'SERVER_NAME' } }, 'placeholder'),

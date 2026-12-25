@@ -401,6 +401,7 @@ function translateAttributes(element, root) {
 const claimedPortals = new WeakMap();
 const claimsByRoot = new WeakMap();
 const rootReferences = new WeakMap();
+const portalMapsByRoot = new WeakMap();
 const OBSERVED_OPTIONS = {
     attributes: true,
     attributeFilter: OBSERVED_ATTRIBUTES,
@@ -455,13 +456,23 @@ function translate(subtree, root = subtree) {
 
 export function translateWithin(root) {
     const body = root.ownerDocument?.body ?? null;
-    const portalObservers = new Map();
+    const maps = portalMapsFor(root);
 
-    function observePortal(portal) {
-        if (portalObservers.has(portal)) return;
+    function observePortal(portal, host) {
+        if (host && host !== portal) {
+            // A portal rendered inside a body-level host is not removed from
+            // <body> directly; watch the host's child list for its removal.
+            maps.portalHosts.set(portal, host);
+            if (!maps.hosts.has(host)) {
+                const hostObserver = new MutationObserver(handleRecords);
+                hostObserver.observe(host, { childList: true, subtree: true });
+                maps.hosts.set(host, hostObserver);
+            }
+        }
+        if (maps.portals.has(portal)) return;
         const portalObserver = new MutationObserver(handleRecords);
         portalObserver.observe(portal, OBSERVED_OPTIONS);
-        portalObservers.set(portal, portalObserver);
+        maps.portals.set(portal, portalObserver);
     }
 
     function releasePortals(portals) {
@@ -471,26 +482,34 @@ export function translateWithin(root) {
             if (portal.isConnected !== false) continue;
             claimedPortals.delete(portal);
             claimsByRoot.get(root)?.delete(portal);
-            portalObservers.get(portal)?.disconnect();
-            portalObservers.delete(portal);
+            maps.portals.get(portal)?.disconnect();
+            maps.portals.delete(portal);
+            const host = maps.portalHosts.get(portal);
+            maps.portalHosts.delete(portal);
+            if (host && ![...maps.portalHosts.values()].includes(host)) {
+                maps.hosts.get(host)?.disconnect();
+                maps.hosts.delete(host);
+            }
         }
     }
 
     function handleRecords(records) {
         const removedPortals = [];
         for (const record of records) {
-            if (record.type === 'childList' && body && record.target === body) {
-                // The <body> observer watches direct children only, so these
-                // are portal hosts added to or removed from the page.
-                for (const node of record.addedNodes) {
-                    if (node.nodeType !== 1) continue;
-                    for (const portal of claimPortals(node, root)) {
-                        observePortal(portal);
-                        translate(portal, root);
-                    }
-                }
+            if (record.type === 'childList') {
                 for (const node of record.removedNodes ?? []) {
                     if (node.nodeType === 1) removedPortals.push(...portalsIn(node));
+                }
+            }
+            if (record.type === 'childList' && body && body !== root && record.target === body) {
+                // The <body> observer watches direct children only, so these
+                // are portal hosts added to the page.
+                for (const node of record.addedNodes ?? []) {
+                    if (node.nodeType !== 1) continue;
+                    for (const portal of claimPortals(node, root)) {
+                        observePortal(portal, node);
+                        translate(portal, root);
+                    }
                 }
                 continue;
             }
@@ -539,10 +558,25 @@ export function translateWithin(root) {
         if (references <= 0) {
             for (const portal of claimsByRoot.get(root) ?? []) {
                 if (claimedPortals.get(portal) === root) claimedPortals.delete(portal);
-                portalObservers.get(portal)?.disconnect();
             }
             claimsByRoot.delete(root);
-            portalObservers.clear();
+            for (const portalObserver of maps.portals.values()) portalObserver.disconnect();
+            maps.portals.clear();
+            for (const hostObserver of maps.hosts.values()) hostObserver.disconnect();
+            maps.hosts.clear();
+            maps.portalHosts.clear();
+            portalMapsByRoot.delete(root);
         }
     };
+}
+
+function portalMapsFor(root) {
+    let maps = portalMapsByRoot.get(root);
+    if (!maps) {
+        // Shared per root so the final release cleans up observers created by
+        // any earlier registration of the same root.
+        maps = { portals: new Map(), hosts: new Map(), portalHosts: new Map() };
+        portalMapsByRoot.set(root, maps);
+    }
+    return maps;
 }
