@@ -1,5 +1,6 @@
 import ja from '../../locales/ja.json' with { type: 'json' };
 import { sourceKeys } from './source-keys.js';
+import { ownsObserver, registerObserver } from './observer-registry.js';
 
 const ALLOWED_ROLES = new Set(['alert', 'button', 'menuitem', 'option', 'status', 'tab']);
 const ALLOWED_TEXT_TAGS = new Set(['BUTTON', 'LABEL', 'OPTION', 'SUMMARY']);
@@ -153,7 +154,6 @@ function translate(root) {
 }
 
 export function translateWithin(root) {
-    translate(root);
     const observer = new MutationObserver((records) => {
         for (const record of records) {
             if (record.type === 'attributes') {
@@ -172,12 +172,16 @@ export function translateWithin(root) {
             }
         }
     });
-    observer.observe(root, {
-        attributes: true,
-        attributeFilter: OBSERVED_ATTRIBUTES,
-        characterData: true,
-        childList: true,
-        subtree: true,
+    return registerObserver(root, observer, () => {
+        observer.observe(root, {
+            attributes: true,
+            attributeFilter: OBSERVED_ATTRIBUTES,
+            characterData: true,
+            childList: true,
+            subtree: true,
+        });
+        queueMicrotask(() => {
+            if (ownsObserver(root, observer)) translate(root);
+        });
     });
-    return () => observer.disconnect();
 }

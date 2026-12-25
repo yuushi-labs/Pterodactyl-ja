@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { translations, translateLabel } from '../src/client/dom-translator.js';
+import { translations, translateLabel, translateWithin } from '../src/client/dom-translator.js';
 
 const button = { tagName: 'BUTTON' };
 
@@ -54,4 +54,75 @@ test('translates safe placeholders but never input values', () => {
         translations['dashboard.search'],
     );
     assert.equal(translateLabel('Search servers', { tagName: 'INPUT' }, 'value'), 'Search servers');
+});
+
+test('does not double-process nested or repeated translation roots', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    class TestMutationObserver {
+        static instances = [];
+
+        constructor() {
+            this.active = false;
+            TestMutationObserver.instances.push(this);
+        }
+
+        observe() {
+            this.active = true;
+        }
+
+        disconnect() {
+            this.active = false;
+        }
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    try {
+        for (const parentFirst of [true, false]) {
+            TestMutationObserver.instances = [];
+            const child = {
+                scans: 0,
+                contains: () => false,
+                matches: () => false,
+                querySelectorAll() {
+                    this.scans += 1;
+                    return [];
+                },
+            };
+            const parent = {
+                scans: 0,
+                contains: (node) => node === child,
+                matches: () => false,
+                querySelectorAll() {
+                    this.scans += 1;
+                    return [];
+                },
+            };
+
+            let stopChild;
+            let stopParent;
+            let stopParentRepeated;
+            if (parentFirst) {
+                stopParent = translateWithin(parent);
+                stopParentRepeated = translateWithin(parent);
+                stopChild = translateWithin(child);
+            } else {
+                stopChild = translateWithin(child);
+                stopParent = translateWithin(parent);
+            }
+            await new Promise((resolve) => setImmediate(resolve));
+
+            assert.equal(parent.scans, 1);
+            assert.equal(child.scans, 0);
+            assert.equal(TestMutationObserver.instances.filter((item) => item.active).length, 1);
+            stopChild();
+            stopParentRepeated?.();
+            stopParent();
+        }
+    } finally {
+        if (originalMutationObserver === undefined) {
+            delete globalThis.MutationObserver;
+        } else {
+            globalThis.MutationObserver = originalMutationObserver;
+        }
+    }
 });
