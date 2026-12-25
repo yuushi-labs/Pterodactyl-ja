@@ -1,0 +1,19 @@
+{
+    "$schema": "https://raw.githubusercontent.com/pterodactyl/panel/v2.0.0/packages/sdk/manifest.schema.json",
+    "id": "pterodactyl-ja",
+    "name": "Pterodactyl Japanese",
+    "version": "1.0.0",
+    "description": "Japanese UI localization for Pterodactyl Panel.",
+    "requires": {
+        "panel": "^2.0.0",
+        "sdk": ">=2.0.0 <3.0"
+    },
+    "ui": {
+        "entry": "dist/client.js",
+        "mode": "native",
+        "views": [
+            "layout.app",
+            "layout.auth"
+        ]
+    }
+}
