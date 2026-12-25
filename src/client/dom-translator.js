@@ -3,7 +3,7 @@ import { sourceKeys } from './source-keys.js';
 import { ownsObserver, registerObserver } from './observer-registry.js';
 
 const ALLOWED_ROLES = new Set(['alert', 'button', 'menuitem', 'option', 'status', 'tab', 'tooltip']);
-const ALLOWED_TEXT_TAGS = new Set(['A', 'BUTTON', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LABEL', 'P', 'SPAN', 'SUMMARY']);
+const ALLOWED_TEXT_TAGS = new Set(['A', 'BUTTON', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LABEL', 'P', 'SPAN', 'SUMMARY', 'TH']);
 const DENIED_TAGS = new Set(['CODE', 'PRE']);
 const DENIED_CLASSES = new Set([
     'code-editor',
@@ -22,11 +22,12 @@ const DENIED_CLASSES = new Set([
     'xterm',
 ]);
 const TEXT_SELECTOR =
-    'a,button,h1,h2,h3,h4,h5,h6,label,option,p,summary,[role="alert"],[role="button"],[role="menuitem"],[role="option"],[role="status"],[role="tab"],[role="tooltip"]';
+    'a,button,h1,h2,h3,h4,h5,h6,label,option,p,summary,th,[role="alert"],[role="button"],[role="menuitem"],[role="option"],[role="status"],[role="tab"],[role="tooltip"]';
 const PORTAL_SELECTOR = '[role="dialog"],[role="tooltip"]';
 const ATTRIBUTE_SELECTOR = '[placeholder],[aria-label],[title]';
 const OBSERVED_ATTRIBUTES = ['placeholder', 'aria-label', 'title'];
 const FORBIDDEN_ATTRIBUTE_NAMES = new Set([
+    'data-identity',
     'data-file-name',
     'data-file-path',
     'data-server-name',
@@ -35,6 +36,13 @@ const FORBIDDEN_ATTRIBUTE_NAMES = new Set([
 ]);
 
 export const translations = Object.freeze({ ...ja });
+
+// Generic single words that also occur as user-supplied names or in unrelated
+// copy. Only translate them in unambiguously labelled interface contexts.
+const CONTEXT_RESTRICTED_SOURCES = new Set(['Action', 'Address', 'Node', 'Size', 'Stops']);
+const CONTEXT_RESTRICTED_TAGS = new Set(['BUTTON', 'LABEL', 'SUMMARY', 'TH']);
+// Status words are rendered as standalone prose in the Panel.
+const PROSE_SINGLE_WORDS = new Set(['Offline', 'Running', 'Starting', 'Stopping', 'Unlimited']);
 
 const PAGINATION_UNITS = new Map([
     ['allocations', 'allocations'],
@@ -111,6 +119,13 @@ function dynamicTranslation(source, target, attribute) {
         if (source === 'The password confirmation does not match.') {
             return translations['validation.confirmed'];
         }
+        const invalidFormat = source.match(/^The (.+) format is invalid\.$/);
+        if (invalidFormat) {
+            const field = VALIDATION_FIELDS.get(invalidFormat[1].toLowerCase());
+            if (field) {
+                return translations['dynamic.validation.format'].replace('{{field}}', field);
+            }
+        }
 
         return null;
     }
@@ -146,7 +161,19 @@ function translatePaginationText(element, descriptor) {
     const label = element.getAttribute('aria-label');
     if (!label) return false;
 
-    const accessible = label.match(/^Showing (\d+) to (\d+) of (\d+) (.+)$/);
+    // The aria-label may already have been translated by an earlier record in
+    // the same mutation batch; recognise that form too so the visible range
+    // does not stay in English.
+    let accessible = label.match(/^Showing (\d+) to (\d+) of (\d+) (.+)$/);
+    if (!accessible) {
+        const translated = label.match(/^(.+)：全(\d+)件中(\d+)～(\d+)件を表示$/);
+        const unit = translated && [...PAGINATION_UNITS].find(
+            ([, key]) => translations[`dynamic.pagination.units.${key}`] === translated[1],
+        )?.[0];
+        if (translated && unit) {
+            accessible = [label, translated[3], translated[4], translated[2], unit];
+        }
+    }
     const visible = element.textContent?.match(/^Showing (\d+)–(\d+) of (\d+) (.+)$/);
     if (
         !accessible ||
@@ -212,7 +239,7 @@ function hasDeniedAncestor(target) {
         const attributes = element.attributes ?? {};
         return (
             DENIED_TAGS.has(tag) ||
-            (tag === 'A' && /\/server\//i.test(attributes.href ?? '')) ||
+            (tag === 'A' && /^\/server\/[^/]+\/?$/i.test(attributes.href ?? '')) ||
             element.isContentEditable === true ||
             classes.some((name) => DENIED_CLASSES.has(name)) ||
             Object.keys(attributes).some((name) => FORBIDDEN_ATTRIBUTE_NAMES.has(name.toLowerCase()))
@@ -238,7 +265,18 @@ function allowsTarget(target, attribute) {
         );
     }
     if (attribute === 'title') {
-        return ['BUTTON', 'INPUT', 'SPAN', 'TEXTAREA'].includes(tag) || ALLOWED_ROLES.has(role);
+        const isNavigationLink =
+            tag === 'A' &&
+            (target.ancestors ?? []).some(
+                (ancestor) =>
+                    String(ancestor.tagName ?? '').toUpperCase() === 'NAV' ||
+                    ancestor.role === 'navigation',
+            );
+        return (
+            ['BUTTON', 'INPUT', 'SPAN', 'TEXTAREA'].includes(tag) ||
+            ALLOWED_ROLES.has(role) ||
+            isNavigationLink
+        );
     }
     return (
         ALLOWED_TEXT_TAGS.has(tag) ||
@@ -258,10 +296,45 @@ export function translateLabel(source, target, attribute = null) {
         return `${source.match(/^\s*/)?.[0] ?? ''}${dynamic}${source.match(/\s*$/)?.[0] ?? ''}`;
     }
     if (!allowsTarget(target, attribute)) return source;
+    if (attribute === null) {
+        const tag = String(target.tagName ?? '').toUpperCase();
+        const inInterfaceContext =
+            /^\/server\/[^/]+\/.+/.test(target.attributes?.href ?? '') ||
+            (target.ancestors ?? []).some(
+                (ancestor) =>
+                    String(ancestor.tagName ?? '').toUpperCase() === 'NAV' ||
+                    ancestor.role === 'navigation' ||
+                    ancestor.role === 'dialog' ||
+                    /^\/server\/[^/]+\/.+/.test(ancestor.attributes?.href ?? ''),
+            );
+        if (
+            CONTEXT_RESTRICTED_SOURCES.has(trimmed) &&
+            !CONTEXT_RESTRICTED_TAGS.has(tag) &&
+            !ALLOWED_ROLES.has(target.role) &&
+            !inInterfaceContext
+        ) {
+            return source;
+        }
+        // A lone dictionary word in a paragraph or link is as likely to be a
+        // user-supplied name as interface copy; require a navigation/dialog
+        // context (status words excepted).
+        if (
+            (tag === 'P' || tag === 'A') &&
+            !trimmed.includes(' ') &&
+            !PROSE_SINGLE_WORDS.has(trimmed) &&
+            !inInterfaceContext
+        ) {
+            return source;
+        }
+    }
     const key = sourceKeys[trimmed];
     const translated = key && translations[key];
     if (!translated) return source;
-    return `${source.match(/^\s*/)?.[0] ?? ''}${translated}${source.match(/\s*$/)?.[0] ?? ''}`;
+    // Inline fragments: Japanese punctuation/continuations do not take the
+    // separating spaces the English fragments needed.
+    const leading = /^[場合にをがは、。]/.test(translated) ? '' : (source.match(/^\s*/)?.[0] ?? '');
+    const trailing = /[：、]$/.test(translated) ? '' : (source.match(/\s*$/)?.[0] ?? '');
+    return `${leading}${translated}${trailing}`;
 }
 
 export function translateTextNode(source, target, textParent) {
@@ -298,15 +371,40 @@ function translateAttributes(element, root) {
     }
 }
 
-function isWithinTranslationScope(element, root) {
-    return Boolean(root.contains?.(element) || element.closest?.(PORTAL_SELECTOR));
+// Portals (dialogs/tooltips) render outside the layout root, directly under
+// <body>. Only portals added at body level while this root is active are
+// claimed for translation; pre-existing or unrelated page dialogs are left
+// alone, and a portal claimed by one root is not processed by a sibling root.
+const claimedPortals = new WeakMap();
+
+function portalOf(element) {
+    return element?.closest?.(PORTAL_SELECTOR) ?? null;
 }
 
-function translatePortals(subtree, root) {
-    if (subtree.matches?.(PORTAL_SELECTOR)) translate(subtree, root);
-    for (const portal of subtree.querySelectorAll?.(PORTAL_SELECTOR) ?? []) {
-        translate(portal, root);
+function isWithinTranslationScope(element, root) {
+    if (root.contains?.(element)) return true;
+    const portal = portalOf(element);
+    return Boolean(portal && claimedPortals.get(portal) === root);
+}
+
+function claimPortals(addedNode, root) {
+    const body = root.ownerDocument?.body;
+    if (!body) return [];
+    const portals = [];
+    if (addedNode.matches?.(PORTAL_SELECTOR)) {
+        portals.push(addedNode);
+    } else if (addedNode.parentElement === body) {
+        // A portal host appended to <body> may already contain the dialog.
+        for (const portal of addedNode.querySelectorAll?.(PORTAL_SELECTOR) ?? []) {
+            portals.push(portal);
+        }
     }
+    return portals.filter((portal) => {
+        const owner = claimedPortals.get(portal);
+        if (owner && owner !== root) return false;
+        claimedPortals.set(portal, root);
+        return true;
+    });
 }
 
 function translate(subtree, root = subtree) {
@@ -325,7 +423,14 @@ export function translateWithin(root) {
     const observer = new MutationObserver((records) => {
         for (const record of records) {
             if (record.type === 'attributes') {
-                if (isWithinTranslationScope(record.target, root)) translateAttributes(record.target, root);
+                if (isWithinTranslationScope(record.target, root)) {
+                    // Visible pagination text first: it is recognised via the
+                    // still-English aria-label before that label is replaced.
+                    if (record.target.matches?.(TEXT_SELECTOR)) {
+                        translateTextElement(record.target, root);
+                    }
+                    translateAttributes(record.target, root);
+                }
             } else if (record.type === 'characterData') {
                 const target = record.target.parentElement?.closest(TEXT_SELECTOR);
                 if (target && isWithinTranslationScope(target, root)) translateTextElement(target, root);
@@ -333,8 +438,10 @@ export function translateWithin(root) {
                 for (const node of record.addedNodes) {
                     const changedElement = node.nodeType === 1 ? node : node.parentElement;
                     if (!changedElement) continue;
-                    if (node.nodeType === 1 && isWithinTranslationScope(node, root)) translate(node, root);
-                    if (node.nodeType === 1) translatePortals(node, root);
+                    if (node.nodeType === 1) {
+                        for (const portal of claimPortals(node, root)) translate(portal, root);
+                        if (isWithinTranslationScope(node, root)) translate(node, root);
+                    }
                     const target = changedElement.closest(TEXT_SELECTOR);
                     if (target && isWithinTranslationScope(target, root)) translateTextElement(target, root);
                 }
@@ -342,6 +449,8 @@ export function translateWithin(root) {
         }
     });
     return registerObserver(root, observer, () => {
+        // Observing <body> is required to see portals, but callbacks only act
+        // inside the root or a portal claimed above.
         const observeTarget = root.ownerDocument?.body ?? root;
         observer.observe(observeTarget, {
             attributes: true,
@@ -353,7 +462,6 @@ export function translateWithin(root) {
         queueMicrotask(() => {
             if (!ownsObserver(root, observer)) return;
             translate(root);
-            if (observeTarget !== root) translatePortals(observeTarget, root);
         });
     });
 }

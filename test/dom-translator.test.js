@@ -7,6 +7,7 @@ import {
     translateWithin,
 } from '../src/client/dom-translator.js';
 import { sourceKeys } from '../src/client/source-keys.js';
+import { readFileSync } from 'node:fs';
 
 const button = { tagName: 'BUTTON' };
 
@@ -246,8 +247,11 @@ test('translates verified status and numeric summary templates', () => {
 test('translates dialogs and tooltips rendered outside the extension root', async () => {
     const originalMutationObserver = globalThis.MutationObserver;
     let observedTarget;
+    let mutationCallback;
     class TestMutationObserver {
-        constructor() {}
+        constructor(callback) {
+            mutationCallback = callback;
+        }
 
         observe(target) {
             observedTarget = target;
@@ -290,6 +294,9 @@ test('translates dialogs and tooltips rendered outside the extension root', asyn
         await new Promise((resolve) => setImmediate(resolve));
 
         assert.equal(observedTarget, body);
+        // A dialog already on the page before this root mounted is not ours.
+        assert.equal(heading.textNode.nodeValue, 'New file');
+        mutationCallback([{ type: 'childList', addedNodes: [dialog] }]);
         assert.equal(heading.textNode.nodeValue, translations['server.files.newFile']);
         stop();
     } finally {
@@ -445,6 +452,99 @@ test('keeps the observer root while translating dynamically added descendants', 
         else globalThis.MutationObserver = originalMutationObserver;
     }
 });
+
+test('translates server sub-navigation but not dashboard server cards', () => {
+    const navLink = { tagName: 'A', attributes: { href: '/server/01234567/files' } };
+    const cardLink = { tagName: 'A', attributes: { href: '/server/01234567' } };
+    assert.equal(translateLabel('Files', navLink), translations['navigation.files']);
+    assert.equal(
+        translateTextNode('Files', { tagName: 'SPAN' }, { tagName: 'SPAN', ancestors: [navLink] }),
+        translations['navigation.files'],
+    );
+    assert.equal(translateLabel('Files', cardLink), 'Files');
+});
+
+test('keeps generic words and lone prose words untranslated outside interface contexts', () => {
+    assert.equal(translateLabel('Node', { tagName: 'P' }), 'Node');
+    assert.equal(translateLabel('Node', { tagName: 'H2' }), 'Node');
+    assert.equal(translateLabel('Node', { tagName: 'LABEL' }), translations['server.settings.node']);
+    assert.equal(translateLabel('Size', { tagName: 'TH' }), translations['server.files.size']);
+    assert.equal(translateLabel('Save', { tagName: 'P' }), 'Save');
+    assert.equal(translateLabel('Save', button), translations['common.save']);
+    const navLink = { tagName: 'A', ancestors: [{ tagName: 'NAV' }] };
+    assert.equal(translateLabel('Files', navLink), translations['navigation.files']);
+    assert.equal(
+        translateLabel('Files', { tagName: 'P', ancestors: [{ attributes: { 'data-identity': 'x' } }] }),
+        'Files',
+    );
+});
+
+test('translates navigation link titles', () => {
+    const navLink = { tagName: 'A', ancestors: [{ tagName: 'NAV' }] };
+    assert.equal(
+        translateLabel('Open Admin Area', navLink, 'title'),
+        translations['navigation.openAdminArea'],
+    );
+    assert.equal(translateLabel('Open Admin Area', { tagName: 'A' }, 'title'), 'Open Admin Area');
+});
+
+test('trust warning fragments compose into one sentence', () => {
+    const parts = [
+        translateLabel('Only select this if ', { tagName: 'SPAN' }),
+        translateLabel('you entirely trust the user you are inviting', { tagName: 'SPAN' }),
+        translateLabel(' with all available permissions!', { tagName: 'SPAN' }),
+    ];
+    assert.equal(
+        parts.join(''),
+        '注意：招待するユーザーを完全に信頼している場合にのみ、すべての権限を付与してください。',
+    );
+});
+
+test('has no placeholder-template source keys or duplicate dictionary keys', () => {
+    assert.ok(Object.keys(sourceKeys).every((key) => !key.includes(':attribute')));
+    assert.ok(Object.keys(sourceKeys).every((key) => key === key.trim()));
+    const raw = readFileSync(new URL('../locales/ja.json', import.meta.url), 'utf8');
+    const keys = [...raw.matchAll(/^\s+"([^"]+)":/gm)].map((match) => match[1]);
+    assert.equal(new Set(keys).size, keys.length);
+});
+
+test('translates pagination text after its aria-label was already translated', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    let mutationCallback;
+    class TestMutationObserver {
+        constructor(callback) {
+            mutationCallback = callback;
+        }
+        observe() {}
+        disconnect() {}
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+    const root = {
+        parentElement: null,
+        contains: (element) => element === root || element.root === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const paragraph = makeElement('P', root, root, {
+        texts: ['Showing ', '11', '–', '20', ' of ', '25', ' servers'],
+        matchesText: true,
+        matchesAttribute: true,
+        values: { 'aria-label': 'サーバー：全25件中11～20件を表示' },
+    });
+    try {
+        translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        mutationCallback([{ type: 'attributes', target: paragraph }]);
+        assert.deepEqual(
+            paragraph.textNodes.map(({ nodeValue }) => nodeValue),
+            ['表示中 ', '11', '～', '20', ' / ', '25', ' 件'],
+        );
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
 
 function makeWalker(textNode) {
     const nodes = Array.isArray(textNode) ? textNode : [textNode];
