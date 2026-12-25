@@ -6,29 +6,78 @@ import {
     translateTextNode,
     translateWithin,
 } from '../src/client/dom-translator.js';
+import { sourceKeys } from '../src/client/source-keys.js';
 
 const button = { tagName: 'BUTTON' };
 
 test('loads a non-empty Japanese dictionary', () => {
     assert.ok(Object.keys(translations).length > 0);
     assert.ok(Object.values(translations).every((value) => typeof value === 'string' && value.length > 0));
+    assert.ok(Object.values(sourceKeys).every((key) => translations[key]));
     assert.equal(translateLabel('Sign in', button), translations['auth.signIn']);
+});
+
+test('covers representative labels from each requested panel area', () => {
+    const cases = [
+        ['Forgot password?', 'auth.forgotPassword', { tagName: 'A' }],
+        ['Send Email', 'auth.sendResetLink', button],
+        ['Authentication Code', 'auth.authenticationCode', { tagName: 'INPUT' }, 'title'],
+        ['Return to Login', 'auth.returnToLogin', { tagName: 'A' }],
+        ['Request Password Reset', 'auth.requestPasswordReset', { tagName: 'H2' }],
+        ['Open Admin Area', 'navigation.openAdminArea', { tagName: 'SPAN' }],
+        ['New server', 'dashboard.newServer', button],
+        ['Start', 'server.console.start', button],
+        ['New file', 'server.files.newFile', button],
+        ['Create folder', 'server.files.createFolder', { tagName: 'H2' }],
+        ['Create File', 'server.files.createFile', button],
+        ['Save Content', 'server.files.saveContent', button],
+        ['This folder is empty', 'server.files.empty', { tagName: 'H2' }],
+        ['Create Database', 'server.databases.createButton', button],
+        ['Create schedule', 'server.schedules.create', button],
+        ['Invite User', 'server.users.invite', button],
+        ['New backup', 'server.backups.new', button],
+        ['New allocation', 'server.network.newAllocation', button],
+        ['Startup Settings', 'server.startup.title', { tagName: 'H1' }],
+        ['Server Name', 'server.settings.serverName', { tagName: 'LABEL' }],
+        ['Activity Log', 'activity.serverTitle', { tagName: 'H1' }],
+        ['Failed log in', 'activity.event.loginFailed', { tagName: 'SPAN' }],
+        ['No account matching those credentials could be found.', 'auth.invalidCredentials', { tagName: 'P' }],
+    ];
+
+    for (const [source, key, target, attribute] of cases) {
+        assert.equal(translateLabel(source, target, attribute), translations[key], source);
+    }
 });
 
 test('keeps unknown and non-allowlisted text in English', () => {
     assert.equal(translateLabel('A newly added label', button), 'A newly added label');
-    assert.equal(translateLabel('Sign in', { tagName: 'SPAN' }), 'Sign in');
+    assert.equal(translateLabel('Sign in', { tagName: 'DIV' }), 'Sign in');
 });
 
-test('translates dialog headings but only inside dialogs', () => {
+test('translates static link text but keeps server-link identities unchanged', () => {
+    const link = {
+        tagName: 'A',
+        attributes: { href: '/auth/password' },
+    };
+    const nestedText = { tagName: 'SPAN', ancestors: [link] };
+    const serverLink = { tagName: 'A', attributes: { href: '/server/01234567' } };
+
+    assert.equal(
+        translateTextNode('Forgot password?', link, nestedText),
+        translations['auth.forgotPassword'],
+    );
+    assert.equal(translateLabel('Files', serverLink), 'Files');
+});
+
+test('translates page and dialog headings', () => {
     const heading = {
         tagName: 'H2',
         ancestors: [{ tagName: 'DIV', role: 'dialog' }],
     };
-    const outsideHeading = { tagName: 'H2' };
+    const pageHeading = { tagName: 'H2' };
 
-    assert.equal(translateLabel('New File', heading), translations['server.files.newFile']);
-    assert.equal(translateLabel('New File', outsideHeading), 'New File');
+    assert.equal(translateLabel('New file', heading), translations['server.files.newFile']);
+    assert.equal(translateLabel('New file', pageHeading), translations['server.files.newFile']);
 });
 
 test('leaves native option text unchanged to preserve implicit form values', () => {
@@ -58,6 +107,10 @@ test('does not translate console output or code editor content', () => {
 
     assert.equal(translateLabel('Start', terminalOutput), 'Start');
     assert.equal(translateLabel('Save', editorContent), 'Save');
+    assert.equal(
+        translateLabel('Type a command...', { tagName: 'INPUT', className: 'bg-terminal' }, 'placeholder'),
+        'Type a command...',
+    );
 });
 
 test('does not translate file names or paths', () => {
@@ -77,6 +130,14 @@ test('does not translate server names or user names', () => {
 
     assert.equal(translateLabel('Dashboard', serverName), 'Dashboard');
     assert.equal(translateLabel('Account', userName), 'Account');
+    assert.equal(
+        translateTextNode(
+            'Dashboard',
+            { tagName: 'P' },
+            { tagName: 'P', ancestors: [{ tagName: 'A', attributes: { href: '/server/01234567' } }] },
+        ),
+        'Dashboard',
+    );
 });
 
 test('translates safe placeholders but never input values', () => {
@@ -85,6 +146,164 @@ test('translates safe placeholders but never input values', () => {
         translations['dashboard.search'],
     );
     assert.equal(translateLabel('Search servers', { tagName: 'INPUT' }, 'value'), 'Search servers');
+});
+
+test('matches trimmed source text and preserves its surrounding whitespace', () => {
+    const source = '\n  New file \t';
+    assert.equal(
+        translateLabel(source, button),
+        `\n  ${translations['server.files.newFile']} \t`,
+    );
+});
+
+test('translates independently mapped text nodes inside mixed controls', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    let mutationCallback;
+    class TestMutationObserver {
+        constructor(callback) {
+            mutationCallback = callback;
+        }
+
+        observe() {}
+        disconnect() {}
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const root = {
+        parentElement: null,
+        contains: (element) => element === root || element.root === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const mixedButton = makeElement('BUTTON', root, root, {
+        texts: ['Start', 'Stop'],
+        matchesText: true,
+        matchesAttribute: false,
+    });
+
+    try {
+        translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        mutationCallback([{ type: 'childList', addedNodes: [mixedButton] }]);
+
+        assert.deepEqual(mixedButton.textNodes.map(({ nodeValue }) => nodeValue), [
+            translations['server.console.start'],
+            translations['server.console.stop'],
+        ]);
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+test('translates accessible labels and tooltips on supported elements', () => {
+    assert.equal(
+        translateLabel('Upload files', { tagName: 'INPUT' }, 'aria-label'),
+        translations['server.files.uploadFiles'],
+    );
+    assert.equal(
+        translateLabel('Open server administration', { tagName: 'SPAN' }, 'title'),
+        translations['navigation.openServerAdmin'],
+    );
+});
+
+test('translates only constrained numeric pagination patterns', () => {
+    assert.equal(
+        translateLabel('Showing 1 to 10 of 25 servers', { tagName: 'P' }, 'aria-label'),
+        'サーバー：全25件中1～10件を表示',
+    );
+    assert.equal(
+        translateLabel('Page 2 of 5', { tagName: 'SPAN' }, 'aria-label'),
+        '2 / 5 ページ',
+    );
+    assert.equal(
+        translateLabel('Showing 1 to 10 of Admin servers', { tagName: 'P' }, 'aria-label'),
+        'Showing 1 to 10 of Admin servers',
+    );
+});
+
+test('translates only known validation fields and preserves numeric limits', () => {
+    const alert = { tagName: 'DIV', role: 'alert' };
+    assert.equal(translateLabel('The password field is required.', alert), 'パスワードは必須です。');
+    assert.equal(translateLabel('The password must be at least 12 characters.', alert), 'パスワードは12文字以上にしてください。');
+    assert.equal(translateLabel('The password may not be greater than 128 characters.', alert), 'パスワードは128文字以下にしてください。');
+    assert.equal(translateLabel('The email must be a valid email address.', alert), translations['validation.email']);
+    assert.equal(translateLabel('The secret field is required.', alert), 'The secret field is required.');
+});
+
+test('translates verified status and numeric summary templates', () => {
+    assert.equal(translateLabel('Running', { tagName: 'P' }), '稼働中');
+    assert.equal(
+        translateLabel('You are currently using 3 of 10 allowed allocations for this server.', { tagName: 'P' }),
+        '割り当て数：3 / 10',
+    );
+    assert.equal(
+        translateLabel('3 files are uploading, click to view', { tagName: 'DIV', role: 'tooltip' }, 'text'),
+        '3 個のファイルをアップロード中です。クリックして表示',
+    );
+});
+
+test('translates dialogs and tooltips rendered outside the extension root', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    let observedTarget;
+    class TestMutationObserver {
+        constructor() {}
+
+        observe(target) {
+            observedTarget = target;
+        }
+
+        disconnect() {}
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const body = {
+        tagName: 'BODY',
+        className: '',
+        attributes: [],
+        parentElement: null,
+        matches: () => false,
+        querySelectorAll: () => [dialog],
+    };
+    const root = {
+        parentElement: null,
+        ownerDocument: { body },
+        contains: (element) => element === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const dialog = makeElement('DIV', body, root, {
+        texts: [],
+        matchesText: false,
+        matchesAttribute: false,
+        values: { role: 'dialog' },
+    });
+    const heading = makeElement('H2', dialog, root, {
+        text: 'New file',
+        matchesText: true,
+        matchesAttribute: false,
+    });
+    dialog.querySelectorAll = () => [heading];
+
+    try {
+        const stop = translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        assert.equal(observedTarget, body);
+        assert.equal(heading.textNode.nodeValue, translations['server.files.newFile']);
+        stop();
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+test('does not translate startup-variable placeholders or native option values', () => {
+    assert.equal(
+        translateLabel('Name', { tagName: 'INPUT', attributes: { name: 'SERVER_NAME' } }, 'placeholder'),
+        'Name',
+    );
+    assert.equal(translateLabel('Files', { tagName: 'OPTION', attributes: { value: 'Files' } }), 'Files');
 });
 
 test('does not double-process nested or repeated translation roots', async () => {
@@ -228,18 +447,22 @@ test('keeps the observer root while translating dynamically added descendants', 
 });
 
 function makeWalker(textNode) {
-    let visited = false;
+    const nodes = Array.isArray(textNode) ? textNode : [textNode];
+    let index = 0;
     return {
         nextNode() {
-            if (visited || !textNode?.nodeValue.trim()) return null;
-            visited = true;
-            return textNode;
+            while (index < nodes.length) {
+                const current = nodes[index++];
+                if (current?.nodeValue.trim()) return current;
+            }
+            return null;
         },
     };
 }
 
-function makeElement(tagName, parentElement, root, { text, matchesText, matchesAttribute }) {
-    const textNode = { nodeValue: text, parentElement: null };
+function makeElement(tagName, parentElement, root, { text, texts, matchesText, matchesAttribute, values = {} }) {
+    const textNodes = (texts ?? [text]).map((value) => ({ nodeValue: value, parentElement: null }));
+    const textNode = textNodes[0];
     const attributes = [];
     const element = {
         tagName,
@@ -248,22 +471,28 @@ function makeElement(tagName, parentElement, root, { text, matchesText, matchesA
         attributes,
         parentElement,
         root,
-        ownerDocument: { createTreeWalker: () => makeWalker(textNode) },
+        ownerDocument: { createTreeWalker: () => makeWalker(textNodes) },
         textNode,
+        textNodes,
+        get textContent() {
+            return textNodes.map(({ nodeValue }) => nodeValue).join('');
+        },
         get isContentEditable() {
             return false;
         },
         getAttribute(name) {
-            return this.values?.[name] ?? (name === 'role' ? null : null);
+            return values[name] ?? (name === 'role' ? null : null);
         },
         setAttribute(name, value) {
-            this.values ??= {};
-            this.values[name] = value;
+            values[name] = value;
         },
         matches(selector) {
+            if (selector === '[role="dialog"],[role="tooltip"]') {
+                return values.role === 'dialog' || values.role === 'tooltip';
+            }
             if (selector === '[placeholder],[aria-label],[title]') return matchesAttribute;
-            if (selector.startsWith('button,label')) return matchesText;
             if (selector.includes('[placeholder]')) return matchesText || matchesAttribute;
+            if (selector.startsWith('a,')) return matchesText;
             return false;
         },
         querySelectorAll: () => [],
@@ -272,9 +501,50 @@ function makeElement(tagName, parentElement, root, { text, matchesText, matchesA
             return parentElement?.closest?.(selector) ?? null;
         },
     };
-    textNode.parentElement = element;
+    for (const node of textNodes) node.parentElement = element;
     return element;
 }
+
+test('translates safe mixed-child pagination while retaining numeric nodes', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    let mutationCallback;
+    class TestMutationObserver {
+        constructor(callback) {
+            mutationCallback = callback;
+        }
+
+        observe() {}
+        disconnect() {}
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const root = {
+        parentElement: null,
+        contains: (element) => element === root || element.root === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const paragraph = makeElement('P', root, root, {
+        texts: ['Showing ', '1', '–', '10', ' of ', '25', ' servers'],
+        matchesText: true,
+        matchesAttribute: true,
+        values: { 'aria-label': 'Showing 1 to 10 of 25 servers' },
+    });
+
+    try {
+        translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        mutationCallback([{ type: 'childList', addedNodes: [paragraph] }]);
+
+        assert.deepEqual(
+            paragraph.textNodes.map(({ nodeValue }) => nodeValue),
+            ['表示中 ', '1', '～', '10', ' / ', '25', ' 件'],
+        );
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
 
 function makeButton(text, parentElement, root) {
     return makeElement('BUTTON', parentElement, root, {
