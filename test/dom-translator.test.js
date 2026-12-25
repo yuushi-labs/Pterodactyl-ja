@@ -229,7 +229,10 @@ test('translates only known validation fields and preserves numeric limits', () 
     assert.equal(translateLabel('The password must be at least 12 characters.', alert), 'パスワードは12文字以上にしてください。');
     assert.equal(translateLabel('The password may not be greater than 128 characters.', alert), 'パスワードは128文字以下にしてください。');
     assert.equal(translateLabel('The email must be a valid email address.', alert), translations['validation.email']);
-    assert.equal(translateLabel('The secret field is required.', alert), 'The secret field is required.');
+    assert.equal(translateLabel('The secret field is required.', alert), 'この項目は必須です。');
+    assert.equal(translateLabel('The username must be a valid email address.', alert), translations['validation.email']);
+    assert.equal(translateLabel('The new password confirmation does not match.', alert), translations['validation.confirmed']);
+    assert.equal(translateLabel('The secret format is invalid.', alert), '入力形式が正しくありません。');
 });
 
 test('translates verified status and numeric summary templates', () => {

@@ -91,9 +91,9 @@ function dynamicTranslation(source, target, attribute) {
         const required = source.match(/^The (.+) field is required\.$/);
         if (required) {
             const field = VALIDATION_FIELDS.get(required[1].toLowerCase());
-            if (field) {
-                return translations['dynamic.validation.required'].replace('{{field}}', field);
-            }
+            return field
+                ? translations['dynamic.validation.required'].replace('{{field}}', field)
+                : translations['dynamic.validation.requiredGeneric'];
         }
 
         const limited = source.match(
@@ -101,30 +101,36 @@ function dynamicTranslation(source, target, attribute) {
         );
         if (limited) {
             const field = VALIDATION_FIELDS.get(limited[1].toLowerCase());
-            if (field) {
-                const template =
+            const unit = VALIDATION_UNITS.get(limited[4]?.toLowerCase()) ?? '';
+            if (!field) {
+                const generic =
                     limited[2] === 'may not be greater than'
-                        ? translations['dynamic.validation.max']
-                        : translations['dynamic.validation.min'];
-                return template
-                    .replace('{{field}}', field)
-                    .replace('{{limit}}', limited[3])
-                    .replace('{{unit}}', VALIDATION_UNITS.get(limited[4]?.toLowerCase()) ?? '');
+                        ? translations['dynamic.validation.maxGeneric']
+                        : translations['dynamic.validation.minGeneric'];
+                return generic.replace('{{limit}}', limited[3]).replace('{{unit}}', unit);
             }
+            const template =
+                limited[2] === 'may not be greater than'
+                    ? translations['dynamic.validation.max']
+                    : translations['dynamic.validation.min'];
+            return template
+                .replace('{{field}}', field)
+                .replace('{{limit}}', limited[3])
+                .replace('{{unit}}', unit);
         }
 
-        if (source === 'The email must be a valid email address.') {
+        if (/^The .+ must be a valid email address\.$/.test(source)) {
             return translations['validation.email'];
         }
-        if (source === 'The password confirmation does not match.') {
+        if (/^The .+ confirmation does not match\.$/.test(source)) {
             return translations['validation.confirmed'];
         }
         const invalidFormat = source.match(/^The (.+) format is invalid\.$/);
         if (invalidFormat) {
             const field = VALIDATION_FIELDS.get(invalidFormat[1].toLowerCase());
-            if (field) {
-                return translations['dynamic.validation.format'].replace('{{field}}', field);
-            }
+            return field
+                ? translations['dynamic.validation.format'].replace('{{field}}', field)
+                : translations['dynamic.validation.formatGeneric'];
         }
 
         return null;
@@ -376,6 +382,8 @@ function translateAttributes(element, root) {
 // claimed for translation; pre-existing or unrelated page dialogs are left
 // alone, and a portal claimed by one root is not processed by a sibling root.
 const claimedPortals = new WeakMap();
+const claimsByRoot = new WeakMap();
+const rootReferences = new WeakMap();
 
 function portalOf(element) {
     return element?.closest?.(PORTAL_SELECTOR) ?? null;
@@ -403,6 +411,8 @@ function claimPortals(addedNode, root) {
         const owner = claimedPortals.get(portal);
         if (owner && owner !== root) return false;
         claimedPortals.set(portal, root);
+        if (!claimsByRoot.has(root)) claimsByRoot.set(root, new Set());
+        claimsByRoot.get(root).add(portal);
         return true;
     });
 }
@@ -448,7 +458,8 @@ export function translateWithin(root) {
             }
         }
     });
-    return registerObserver(root, observer, () => {
+    rootReferences.set(root, (rootReferences.get(root) ?? 0) + 1);
+    const stop = registerObserver(root, observer, () => {
         // Observing <body> is required to see portals, but callbacks only act
         // inside the root or a portal claimed above.
         const observeTarget = root.ownerDocument?.body ?? root;
@@ -464,4 +475,15 @@ export function translateWithin(root) {
             translate(root);
         });
     });
+    return () => {
+        stop();
+        const references = (rootReferences.get(root) ?? 1) - 1;
+        rootReferences.set(root, references);
+        if (references <= 0) {
+            for (const portal of claimsByRoot.get(root) ?? []) {
+                if (claimedPortals.get(portal) === root) claimedPortals.delete(portal);
+            }
+            claimsByRoot.delete(root);
+        }
+    };
 }
