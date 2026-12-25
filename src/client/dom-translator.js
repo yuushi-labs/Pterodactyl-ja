@@ -3,7 +3,7 @@ import { sourceKeys } from './source-keys.js';
 import { ownsObserver, registerObserver } from './observer-registry.js';
 
 const ALLOWED_ROLES = new Set(['alert', 'button', 'menuitem', 'option', 'status', 'tab']);
-const ALLOWED_TEXT_TAGS = new Set(['BUTTON', 'LABEL', 'OPTION', 'SUMMARY']);
+const ALLOWED_TEXT_TAGS = new Set(['BUTTON', 'LABEL', 'SUMMARY']);
 const DENIED_TAGS = new Set(['CODE', 'PRE']);
 const DENIED_CLASSES = new Set([
     'code-editor',

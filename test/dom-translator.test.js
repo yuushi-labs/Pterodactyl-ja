@@ -31,6 +31,10 @@ test('translates dialog headings but only inside dialogs', () => {
     assert.equal(translateLabel('New File', outsideHeading), 'New File');
 });
 
+test('leaves native option text unchanged to preserve implicit form values', () => {
+    assert.equal(translateLabel('Files', { tagName: 'OPTION' }), 'Files');
+});
+
 test('checks text-node ancestors for excluded code and dynamic content', () => {
     const button = { tagName: 'BUTTON' };
     const fileName = { tagName: 'SPAN', className: 'file-name' };
