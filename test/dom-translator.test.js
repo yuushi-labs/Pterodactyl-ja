@@ -83,6 +83,10 @@ test('translates page and dialog headings', () => {
 
 test('leaves native option text unchanged to preserve implicit form values', () => {
     assert.equal(translateLabel('Files', { tagName: 'OPTION' }), 'Files');
+    assert.equal(
+        translateLabel('Files', { tagName: 'OPTION', role: 'option' }, 'aria-label'),
+        'Files',
+    );
 });
 
 test('checks text-node ancestors for excluded code and dynamic content', () => {
@@ -249,18 +253,25 @@ test('translates verified status and numeric summary templates', () => {
 
 test('translates dialogs and tooltips rendered outside the extension root', async () => {
     const originalMutationObserver = globalThis.MutationObserver;
-    let observedTarget;
-    let mutationCallback;
     class TestMutationObserver {
+        static instances = [];
+
         constructor(callback) {
-            mutationCallback = callback;
+            this.callback = callback;
+            this.targets = [];
+            this.options = [];
+            this.disconnected = false;
+            TestMutationObserver.instances.push(this);
         }
 
-        observe(target) {
-            observedTarget = target;
+        observe(target, options) {
+            this.targets.push(target);
+            this.options.push(options);
         }
 
-        disconnect() {}
+        disconnect() {
+            this.disconnected = true;
+        }
     }
     globalThis.MutationObserver = TestMutationObserver;
 
@@ -290,17 +301,147 @@ test('translates dialogs and tooltips rendered outside the extension root', asyn
         matchesText: true,
         matchesAttribute: false,
     });
-    dialog.querySelectorAll = () => [heading];
+    dialog.querySelectorAll = (selector) =>
+        selector === '[role="dialog"],[role="tooltip"]' ? [] : [heading];
 
     try {
         const stop = translateWithin(root);
         await new Promise((resolve) => setImmediate(resolve));
 
-        assert.equal(observedTarget, body);
+        const [hostObserver] = TestMutationObserver.instances;
+        assert.deepEqual(hostObserver.targets, [root, body]);
+        assert.deepEqual(hostObserver.options[0], {
+            attributes: true,
+            attributeFilter: ['placeholder', 'aria-label', 'title'],
+            characterData: true,
+            childList: true,
+            subtree: true,
+        });
+        // <body> only watches direct children; unrelated page mutations are never delivered.
+        assert.deepEqual(hostObserver.options[1], { childList: true });
         // A dialog already on the page before this root mounted is not ours.
         assert.equal(heading.textNode.nodeValue, 'New file');
-        mutationCallback([{ type: 'childList', addedNodes: [dialog] }]);
+
+        hostObserver.callback([{ type: 'childList', target: body, addedNodes: [dialog], removedNodes: [] }]);
         assert.equal(heading.textNode.nodeValue, translations['server.files.newFile']);
+        // The claimed portal's own subtree is observed for later updates.
+        assert.equal(TestMutationObserver.instances.length, 2);
+        assert.deepEqual(TestMutationObserver.instances[1].targets, [dialog]);
+        stop();
+        assert.equal(TestMutationObserver.instances[1].disconnected, true);
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+test('claims only body-level portals and releases portals detached from the DOM', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    class TestMutationObserver {
+        static instances = [];
+
+        constructor(callback) {
+            this.callback = callback;
+            this.targets = [];
+            this.disconnected = false;
+            TestMutationObserver.instances.push(this);
+        }
+
+        observe(target) {
+            this.targets.push(target);
+        }
+
+        disconnect() {
+            this.disconnected = true;
+        }
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const body = {
+        tagName: 'BODY',
+        className: '',
+        attributes: [],
+        parentElement: null,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const root = {
+        parentElement: null,
+        ownerDocument: { body },
+        contains: (element) => element === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const container = {
+        tagName: 'DIV',
+        className: '',
+        attributes: [],
+        parentElement: body,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const foreignDialog = makeElement('DIV', container, root, {
+        texts: [],
+        matchesText: false,
+        matchesAttribute: false,
+        values: { role: 'dialog' },
+    });
+    const foreignHeading = makeElement('H2', foreignDialog, root, {
+        text: 'New file',
+        matchesText: true,
+        matchesAttribute: false,
+    });
+    foreignDialog.querySelectorAll = (selector) =>
+        selector === '[role="dialog"],[role="tooltip"]' ? [] : [foreignHeading];
+    const dialog = makeElement('DIV', body, root, {
+        texts: [],
+        matchesText: false,
+        matchesAttribute: false,
+        values: { role: 'dialog' },
+    });
+    dialog.isConnected = true;
+    const heading = makeElement('H2', dialog, root, {
+        text: 'New file',
+        matchesText: true,
+        matchesAttribute: false,
+    });
+    dialog.querySelectorAll = (selector) =>
+        selector === '[role="dialog"],[role="tooltip"]' ? [] : [heading];
+
+    try {
+        const stop = translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        const [hostObserver] = TestMutationObserver.instances;
+
+        // A dialog appended inside an existing page container is not claimed.
+        hostObserver.callback([
+            { type: 'childList', target: body, addedNodes: [foreignDialog], removedNodes: [] },
+        ]);
+        assert.equal(foreignHeading.textNode.nodeValue, 'New file');
+        assert.equal(TestMutationObserver.instances.length, 1);
+
+        // A dialog appended directly to <body> is claimed and its subtree is observed.
+        hostObserver.callback([{ type: 'childList', target: body, addedNodes: [dialog], removedNodes: [] }]);
+        assert.equal(heading.textNode.nodeValue, translations['server.files.newFile']);
+        const portalObserver = TestMutationObserver.instances[1];
+        assert.deepEqual(portalObserver.targets, [dialog]);
+
+        // Re-inserting the portal in the same batch keeps the claim and observer alive.
+        hostObserver.callback([
+            { type: 'childList', target: body, addedNodes: [], removedNodes: [dialog] },
+            { type: 'childList', target: body, addedNodes: [dialog], removedNodes: [] },
+        ]);
+        assert.equal(portalObserver.disconnected, false);
+
+        // Removing the portal from the DOM releases the claim and stops its observer.
+        dialog.isConnected = false;
+        hostObserver.callback([{ type: 'childList', target: body, addedNodes: [], removedNodes: [dialog] }]);
+        assert.equal(portalObserver.disconnected, true);
+
+        // After release, the same portal is claimed again as a body-level addition.
+        dialog.isConnected = true;
+        hostObserver.callback([{ type: 'childList', target: body, addedNodes: [dialog], removedNodes: [] }]);
+        assert.equal(TestMutationObserver.instances.length, 3);
         stop();
     } finally {
         if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
@@ -469,16 +610,47 @@ test('translates server sub-navigation but not dashboard server cards', () => {
 
 test('keeps generic words and lone prose words untranslated outside interface contexts', () => {
     assert.equal(translateLabel('Node', { tagName: 'P' }), 'Node');
-    assert.equal(translateLabel('Node', { tagName: 'H2' }), 'Node');
+    assert.equal(translateLabel('Node', { tagName: 'H2' }), translations['server.settings.node']);
+    assert.equal(translateLabel('Size', { tagName: 'H3' }), translations['server.files.size']);
     assert.equal(translateLabel('Node', { tagName: 'LABEL' }), translations['server.settings.node']);
     assert.equal(translateLabel('Size', { tagName: 'TH' }), translations['server.files.size']);
     assert.equal(translateLabel('Save', { tagName: 'P' }), 'Save');
     assert.equal(translateLabel('Save', button), translations['common.save']);
     const navLink = { tagName: 'A', ancestors: [{ tagName: 'NAV' }] };
     assert.equal(translateLabel('Files', navLink), translations['navigation.files']);
+    assert.equal(translateLabel('Files', { tagName: 'A', role: 'button' }), translations['navigation.files']);
+    assert.equal(translateLabel('Files', { tagName: 'A' }), 'Files');
     assert.equal(
         translateLabel('Files', { tagName: 'P', ancestors: [{ attributes: { 'data-identity': 'x' } }] }),
         'Files',
+    );
+});
+
+test('does not translate native option text nodes inside a label', () => {
+    const label = { tagName: 'LABEL' };
+    const option = { tagName: 'OPTION', ancestors: [label] };
+    assert.equal(translateTextNode('Files', label, option), 'Files');
+});
+
+test('does not translate server file row links or path-linked breadcrumbs', () => {
+    const editLink = { tagName: 'A', attributes: { href: '/server/01234567/files/edit#/home/Save' } };
+    const listLink = { tagName: 'A', attributes: { href: '/server/01234567/files#/home/Save' } };
+    assert.equal(translateLabel('Save', editLink, 'aria-label'), 'Save');
+    assert.equal(translateLabel('Save', editLink), 'Save');
+    assert.equal(translateLabel('Save', listLink, 'aria-label'), 'Save');
+    assert.equal(translateLabel('Save', listLink), 'Save');
+    assert.equal(
+        translateTextNode('Save', { tagName: 'SPAN' }, { tagName: 'DIV', ancestors: [editLink] }),
+        'Save',
+    );
+    // Sub-navigation and new-file links stay translatable.
+    assert.equal(
+        translateLabel('Files', { tagName: 'A', attributes: { href: '/server/01234567/files' } }),
+        translations['navigation.files'],
+    );
+    assert.equal(
+        translateLabel('New file', { tagName: 'A', attributes: { href: '/server/01234567/files/new#/home' } }),
+        translations['server.files.newFile'],
     );
 });
 

@@ -4,7 +4,9 @@ import { ownsObserver, registerObserver } from './observer-registry.js';
 
 const ALLOWED_ROLES = new Set(['alert', 'button', 'menuitem', 'option', 'status', 'tab', 'tooltip']);
 const ALLOWED_TEXT_TAGS = new Set(['A', 'BUTTON', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LABEL', 'P', 'SPAN', 'SUMMARY', 'TH']);
-const DENIED_TAGS = new Set(['CODE', 'PRE']);
+// Native <option> text is the implicit form value, so the whole subtree stays
+// in English just like code and preformatted content.
+const DENIED_TAGS = new Set(['CODE', 'OPTION', 'PRE']);
 const DENIED_CLASSES = new Set([
     'code-editor',
     'codemirror',
@@ -26,6 +28,9 @@ const TEXT_SELECTOR =
 const PORTAL_SELECTOR = '[role="dialog"],[role="tooltip"]';
 const ATTRIBUTE_SELECTOR = '[placeholder],[aria-label],[title]';
 const OBSERVED_ATTRIBUTES = ['placeholder', 'aria-label', 'title'];
+// Server file-manager links carry the file or directory path in the hash;
+// their text and aria-label are user-supplied names, never interface copy.
+const SERVER_FILE_LINK = /^\/server\/[^/]+(?:\/files(?:\/edit)?)?\/?#/i;
 const FORBIDDEN_ATTRIBUTE_NAMES = new Set([
     'data-identity',
     'data-file-name',
@@ -40,7 +45,18 @@ export const translations = Object.freeze({ ...ja });
 // Generic single words that also occur as user-supplied names or in unrelated
 // copy. Only translate them in unambiguously labelled interface contexts.
 const CONTEXT_RESTRICTED_SOURCES = new Set(['Action', 'Address', 'Node', 'Size', 'Stops']);
-const CONTEXT_RESTRICTED_TAGS = new Set(['BUTTON', 'LABEL', 'SUMMARY', 'TH']);
+const CONTEXT_RESTRICTED_TAGS = new Set([
+    'BUTTON',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'H5',
+    'H6',
+    'LABEL',
+    'SUMMARY',
+    'TH',
+]);
 // Status words are rendered as standalone prose in the Panel.
 const PROSE_SINGLE_WORDS = new Set(['Offline', 'Running', 'Starting', 'Stopping', 'Unlimited']);
 
@@ -243,9 +259,10 @@ function hasDeniedAncestor(target) {
         const tag = String(element.tagName ?? '').toUpperCase();
         const classes = String(element.className ?? '').toLowerCase().split(/\s+/);
         const attributes = element.attributes ?? {};
+        const href = attributes.href ?? '';
         return (
             DENIED_TAGS.has(tag) ||
-            (tag === 'A' && /^\/server\/[^/]+\/?$/i.test(attributes.href ?? '')) ||
+            (tag === 'A' && (/^\/server\/[^/]+\/?$/i.test(href) || SERVER_FILE_LINK.test(href))) ||
             element.isContentEditable === true ||
             classes.some((name) => DENIED_CLASSES.has(name)) ||
             Object.keys(attributes).some((name) => FORBIDDEN_ATTRIBUTE_NAMES.has(name.toLowerCase()))
@@ -325,7 +342,7 @@ export function translateLabel(source, target, attribute = null) {
         // user-supplied name as interface copy; require a navigation/dialog
         // context (status words excepted).
         if (
-            (tag === 'P' || tag === 'A') &&
+            (tag === 'P' || (tag === 'A' && target.role !== 'button')) &&
             !trimmed.includes(' ') &&
             !PROSE_SINGLE_WORDS.has(trimmed) &&
             !inInterfaceContext
@@ -378,12 +395,19 @@ function translateAttributes(element, root) {
 }
 
 // Portals (dialogs/tooltips) render outside the layout root, directly under
-// <body>. Only portals added at body level while this root is active are
+// <body>. Only portals appended to <body> while this root is active are
 // claimed for translation; pre-existing or unrelated page dialogs are left
 // alone, and a portal claimed by one root is not processed by a sibling root.
 const claimedPortals = new WeakMap();
 const claimsByRoot = new WeakMap();
 const rootReferences = new WeakMap();
+const OBSERVED_OPTIONS = {
+    attributes: true,
+    attributeFilter: OBSERVED_ATTRIBUTES,
+    characterData: true,
+    childList: true,
+    subtree: true,
+};
 
 function portalOf(element) {
     return element?.closest?.(PORTAL_SELECTOR) ?? null;
@@ -395,19 +419,19 @@ function isWithinTranslationScope(element, root) {
     return Boolean(portal && claimedPortals.get(portal) === root);
 }
 
+function portalsIn(node) {
+    const portals = [];
+    if (node.matches?.(PORTAL_SELECTOR)) portals.push(node);
+    for (const portal of node.querySelectorAll?.(PORTAL_SELECTOR) ?? []) portals.push(portal);
+    return portals;
+}
+
 function claimPortals(addedNode, root) {
     const body = root.ownerDocument?.body;
-    if (!body) return [];
-    const portals = [];
-    if (addedNode.matches?.(PORTAL_SELECTOR)) {
-        portals.push(addedNode);
-    } else if (addedNode.parentElement === body) {
-        // A portal host appended to <body> may already contain the dialog.
-        for (const portal of addedNode.querySelectorAll?.(PORTAL_SELECTOR) ?? []) {
-            portals.push(portal);
-        }
-    }
-    return portals.filter((portal) => {
+    // Only nodes appended directly to <body> are portal hosts; anything added
+    // inside an existing page container is out of scope.
+    if (!body || addedNode.parentElement !== body) return [];
+    return portalsIn(addedNode).filter((portal) => {
         const owner = claimedPortals.get(portal);
         if (owner && owner !== root) return false;
         claimedPortals.set(portal, root);
@@ -430,8 +454,46 @@ function translate(subtree, root = subtree) {
 }
 
 export function translateWithin(root) {
-    const observer = new MutationObserver((records) => {
+    const body = root.ownerDocument?.body ?? null;
+    const portalObservers = new Map();
+
+    function observePortal(portal) {
+        if (portalObservers.has(portal)) return;
+        const portalObserver = new MutationObserver(handleRecords);
+        portalObserver.observe(portal, OBSERVED_OPTIONS);
+        portalObservers.set(portal, portalObserver);
+    }
+
+    function releasePortals(portals) {
+        for (const portal of portals) {
+            if (claimedPortals.get(portal) !== root) continue;
+            // A portal re-inserted later in the same mutation batch is still connected.
+            if (portal.isConnected !== false) continue;
+            claimedPortals.delete(portal);
+            claimsByRoot.get(root)?.delete(portal);
+            portalObservers.get(portal)?.disconnect();
+            portalObservers.delete(portal);
+        }
+    }
+
+    function handleRecords(records) {
+        const removedPortals = [];
         for (const record of records) {
+            if (record.type === 'childList' && body && record.target === body) {
+                // The <body> observer watches direct children only, so these
+                // are portal hosts added to or removed from the page.
+                for (const node of record.addedNodes) {
+                    if (node.nodeType !== 1) continue;
+                    for (const portal of claimPortals(node, root)) {
+                        observePortal(portal);
+                        translate(portal, root);
+                    }
+                }
+                for (const node of record.removedNodes ?? []) {
+                    if (node.nodeType === 1) removedPortals.push(...portalsIn(node));
+                }
+                continue;
+            }
             if (record.type === 'attributes') {
                 if (isWithinTranslationScope(record.target, root)) {
                     // Visible pagination text first: it is recognised via the
@@ -448,28 +510,23 @@ export function translateWithin(root) {
                 for (const node of record.addedNodes) {
                     const changedElement = node.nodeType === 1 ? node : node.parentElement;
                     if (!changedElement) continue;
-                    if (node.nodeType === 1) {
-                        for (const portal of claimPortals(node, root)) translate(portal, root);
-                        if (isWithinTranslationScope(node, root)) translate(node, root);
-                    }
+                    if (node.nodeType === 1 && isWithinTranslationScope(node, root)) translate(node, root);
                     const target = changedElement.closest(TEXT_SELECTOR);
                     if (target && isWithinTranslationScope(target, root)) translateTextElement(target, root);
                 }
             }
         }
-    });
+        if (removedPortals.length) releasePortals(removedPortals);
+    }
+
+    const observer = new MutationObserver(handleRecords);
     rootReferences.set(root, (rootReferences.get(root) ?? 0) + 1);
     const stop = registerObserver(root, observer, () => {
-        // Observing <body> is required to see portals, but callbacks only act
-        // inside the root or a portal claimed above.
-        const observeTarget = root.ownerDocument?.body ?? root;
-        observer.observe(observeTarget, {
-            attributes: true,
-            attributeFilter: OBSERVED_ATTRIBUTES,
-            characterData: true,
-            childList: true,
-            subtree: true,
-        });
+        // The root subtree is watched directly. Portals live directly under
+        // <body>, so <body> is only observed for direct child changes (no
+        // subtree or attributes), keeping unrelated page work out of scope.
+        observer.observe(root, OBSERVED_OPTIONS);
+        if (body && body !== root) observer.observe(body, { childList: true });
         queueMicrotask(() => {
             if (!ownsObserver(root, observer)) return;
             translate(root);
@@ -482,8 +539,10 @@ export function translateWithin(root) {
         if (references <= 0) {
             for (const portal of claimsByRoot.get(root) ?? []) {
                 if (claimedPortals.get(portal) === root) claimedPortals.delete(portal);
+                portalObservers.get(portal)?.disconnect();
             }
             claimsByRoot.delete(root);
+            portalObservers.clear();
         }
     };
 }
