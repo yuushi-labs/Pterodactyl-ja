@@ -13,4 +13,5 @@ export function translateLabel(
     target: ElementDescriptor,
     attribute?: string | null,
 ): string;
+export function translateTextNode(source: string, target: ElementDescriptor, textParent: ElementDescriptor): string;
 export function translateWithin(root: HTMLElement): () => void;

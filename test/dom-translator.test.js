@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { translations, translateLabel, translateWithin } from '../src/client/dom-translator.js';
+import {
+    translations,
+    translateLabel,
+    translateTextNode,
+    translateWithin,
+} from '../src/client/dom-translator.js';
 
 const button = { tagName: 'BUTTON' };
 
@@ -15,9 +20,31 @@ test('keeps unknown and non-allowlisted text in English', () => {
     assert.equal(translateLabel('Sign in', { tagName: 'SPAN' }), 'Sign in');
 });
 
+test('translates dialog headings but only inside dialogs', () => {
+    const heading = {
+        tagName: 'H2',
+        ancestors: [{ tagName: 'DIV', role: 'dialog' }],
+    };
+    const outsideHeading = { tagName: 'H2' };
+
+    assert.equal(translateLabel('New File', heading), translations['server.files.newFile']);
+    assert.equal(translateLabel('New File', outsideHeading), 'New File');
+});
+
+test('checks text-node ancestors for excluded code and dynamic content', () => {
+    const button = { tagName: 'BUTTON' };
+    const fileName = { tagName: 'SPAN', className: 'file-name' };
+    const code = { tagName: 'CODE' };
+    const ordinaryLabel = { tagName: 'SPAN' };
+
+    assert.equal(translateTextNode('Files', button, fileName), 'Files');
+    assert.equal(translateTextNode('Save', button, code), 'Save');
+    assert.equal(translateTextNode('Save', button, ordinaryLabel), translations['common.save']);
+});
+
 test('does not translate console output or code editor content', () => {
     const terminalOutput = {
-        tagName: 'SPAN',
+        tagName: 'BUTTON',
         ancestors: [{ tagName: 'DIV', className: 'xterm xterm-rows' }],
     };
     const editorContent = {
@@ -126,3 +153,129 @@ test('does not double-process nested or repeated translation roots', async () =>
         }
     }
 });
+
+test('keeps the observer root while translating dynamically added descendants', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    let mutationCallback;
+    class TestMutationObserver {
+        constructor(callback) {
+            mutationCallback = callback;
+        }
+
+        observe() {}
+        disconnect() {}
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const root = {
+        parentElement: null,
+        contains: (element) => element === root || element.root === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const pathBoundary = {
+        tagName: 'DIV',
+        className: '',
+        attributes: [{ name: 'data-file-path', value: '/home/server' }],
+        parentElement: root,
+        root,
+        getAttribute: () => null,
+    };
+    const addedLabel = makeButton('Files', pathBoundary, root);
+    const nav = {
+        tagName: 'NAV',
+        className: '',
+        attributes: [],
+        parentElement: root,
+        root,
+        getAttribute: (name) => (name === 'role' ? null : null),
+    };
+    const addedLink = makeElement('A', nav, root, {
+        text: 'Files',
+        matchesText: true,
+        matchesAttribute: false,
+    });
+    const existingButton = makeButton('', root, root);
+    const lateChild = makeElement('SPAN', existingButton, root, {
+        text: 'Save',
+        matchesText: false,
+        matchesAttribute: false,
+    });
+    existingButton.ownerDocument = {
+        createTreeWalker: () => makeWalker(existingButton.textNode),
+    };
+
+    try {
+        translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        existingButton.textNode.nodeValue = 'Save';
+        mutationCallback([{
+            type: 'childList',
+            addedNodes: [addedLabel, addedLink, lateChild],
+        }]);
+
+        assert.equal(addedLabel.textNode.nodeValue, 'Files');
+        assert.equal(addedLink.textNode.nodeValue, translations['navigation.files']);
+        assert.equal(existingButton.textNode.nodeValue, translations['common.save']);
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+function makeWalker(textNode) {
+    let visited = false;
+    return {
+        nextNode() {
+            if (visited || !textNode?.nodeValue.trim()) return null;
+            visited = true;
+            return textNode;
+        },
+    };
+}
+
+function makeElement(tagName, parentElement, root, { text, matchesText, matchesAttribute }) {
+    const textNode = { nodeValue: text, parentElement: null };
+    const attributes = [];
+    const element = {
+        tagName,
+        nodeType: 1,
+        className: '',
+        attributes,
+        parentElement,
+        root,
+        ownerDocument: { createTreeWalker: () => makeWalker(textNode) },
+        textNode,
+        get isContentEditable() {
+            return false;
+        },
+        getAttribute(name) {
+            return this.values?.[name] ?? (name === 'role' ? null : null);
+        },
+        setAttribute(name, value) {
+            this.values ??= {};
+            this.values[name] = value;
+        },
+        matches(selector) {
+            if (selector === '[placeholder],[aria-label],[title]') return matchesAttribute;
+            if (selector.startsWith('button,label')) return matchesText;
+            if (selector.includes('[placeholder]')) return matchesText || matchesAttribute;
+            return false;
+        },
+        querySelectorAll: () => [],
+        closest(selector) {
+            if (this.matches(selector)) return this;
+            return parentElement?.closest?.(selector) ?? null;
+        },
+    };
+    textNode.parentElement = element;
+    return element;
+}
+
+function makeButton(text, parentElement, root) {
+    return makeElement('BUTTON', parentElement, root, {
+        text,
+        matchesText: true,
+        matchesAttribute: false,
+    });
+}

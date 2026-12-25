@@ -99,7 +99,7 @@ function allowsTarget(target, attribute) {
         ALLOWED_TEXT_TAGS.has(tag) ||
         ALLOWED_ROLES.has(role) ||
         isNavigationLink(target) ||
-        (String(target.tagName ?? '').toUpperCase() === 'P' &&
+        (['H1', 'H2', 'H3', 'P'].includes(tag) &&
             (target.ancestors ?? []).some((ancestor) => ancestor.role === 'dialog'))
     );
 }
@@ -114,6 +114,11 @@ export function translateLabel(source, target, attribute = null) {
     return `${source.match(/^\s*/)?.[0] ?? ''}${translated}${source.match(/\s*$/)?.[0] ?? ''}`;
 }
 
+export function translateTextNode(source, target, textParent) {
+    if (!textParent || hasDeniedAncestor(textParent)) return source;
+    return translateLabel(source, target);
+}
+
 function translateTextElement(element, root) {
     const descriptor = descriptorFor(element, root);
     if (hasDeniedAncestor(descriptor)) return;
@@ -126,7 +131,8 @@ function translateTextElement(element, root) {
     }
     if (textNodes.length !== 1) return;
 
-    const translated = translateLabel(textNodes[0].nodeValue, descriptor);
+    const textParent = descriptorFor(textNodes[0].parentElement, root);
+    const translated = translateTextNode(textNodes[0].nodeValue, descriptor, textParent);
     if (translated !== textNodes[0].nodeValue) textNodes[0].nodeValue = translated;
 }
 
@@ -141,11 +147,11 @@ function translateAttributes(element, root) {
     }
 }
 
-function translate(root) {
-    const candidates = root.querySelectorAll(`${TEXT_SELECTOR},${ATTRIBUTE_SELECTOR}`);
-    if (root.matches?.(`${TEXT_SELECTOR},${ATTRIBUTE_SELECTOR}`)) {
-        if (root.matches(TEXT_SELECTOR)) translateTextElement(root, root);
-        if (root.matches(ATTRIBUTE_SELECTOR)) translateAttributes(root, root);
+function translate(subtree, root = subtree) {
+    const candidates = subtree.querySelectorAll(`${TEXT_SELECTOR},${ATTRIBUTE_SELECTOR}`);
+    if (subtree.matches?.(`${TEXT_SELECTOR},${ATTRIBUTE_SELECTOR}`)) {
+        if (subtree.matches(TEXT_SELECTOR)) translateTextElement(subtree, root);
+        if (subtree.matches(ATTRIBUTE_SELECTOR)) translateAttributes(subtree, root);
     }
     for (const element of candidates) {
         if (element.matches(TEXT_SELECTOR)) translateTextElement(element, root);
@@ -163,11 +169,11 @@ export function translateWithin(root) {
                 if (target && root.contains(target)) translateTextElement(target, root);
             } else {
                 for (const node of record.addedNodes) {
+                    const changedElement = node.nodeType === 1 ? node : node.parentElement;
+                    if (!changedElement) continue;
                     if (node.nodeType === 1) translate(node, root);
-                    else if (node.nodeType === 3) {
-                        const target = node.parentElement?.closest(TEXT_SELECTOR);
-                        if (target && root.contains(target)) translateTextElement(target, root);
-                    }
+                    const target = changedElement.closest(TEXT_SELECTOR);
+                    if (target && root.contains(target)) translateTextElement(target, root);
                 }
             }
         }
