@@ -1,0 +1,170 @@
+name: Release
+
+# v* タグを push すると、テスト・型チェック・ビルドを行い、
+# Pterodactyl Panel v2 公式互換の .pteroext と SHA256SUMS.txt を GitHub Release に添付する。
+# 手動実行（workflow_dispatch）でも同じ処理を実行できる。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '公開するタグ（例: v1.0.0）。空欄なら extension.json のバージョンから v<version> を使う'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.tag || '' }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Checkout Pterodactyl Panel v2.0.0 SDK
+        uses: actions/checkout@v4
+        with:
+          repository: pterodactyl/panel
+          ref: v2.0.0
+          path: .panel
+          sparse-checkout: packages/sdk
+
+      - name: Install dependencies with the Panel v2.0.0 SDK
+        run: |
+          set -euo pipefail
+          test "$(git -C .panel rev-parse HEAD)" = "21303c33a5202a54a65ca01fdd13bbae56174805"
+          # @pterodactyl/sdk は npm 未公開のため、Panel v2.0.0 の packages/sdk を
+          # package.json と lockfile を書き換えずに node_modules へ入れる。
+          npm install --no-save --no-package-lock @pterodactyl/sdk@file:./.panel/packages/sdk
+
+      - name: Test, typecheck and build
+        run: |
+          set -euo pipefail
+          npm test
+          npm run typecheck
+          npm run build
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./extension.json').version")"
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$PACKAGE_VERSION" != "$VERSION" ]; then
+            echo "::error::package.json ($PACKAGE_VERSION) と extension.json ($VERSION) のバージョンが一致しません。"
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="v$VERSION"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::タグ $TAG が extension.json のバージョン v$VERSION と一致しません。"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG (version $VERSION)"
+
+      - name: Package .pteroext
+        run: |
+          set -euo pipefail
+          node scripts/pack-pteroext.mjs --out-dir release-assets
+          ls -la release-assets
+          unzip -l release-assets/pterodactyl-ja.pteroext
+          unzip -t release-assets/pterodactyl-ja.pteroext
+
+      - name: Write SHA256SUMS.txt
+        working-directory: release-assets
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha256sum pterodactyl-ja.pteroext "pterodactyl-ja-v${VERSION}.pteroext" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Write release notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## Pterodactyl-ja ${TAG}
+
+          Pterodactyl Panel v2 の画面を日本語にする拡張機能です。Panel 本体のファイルは変更しません。
+
+          ### インストール
+
+          1. 下の **pterodactyl-ja.pteroext** をダウンロードします。
+          2. 管理画面の **Admin → Extensions** からインストールして有効化するか、パネルのディレクトリで次を実行します。
+
+          \`\`\`sh
+          php artisan p:extension:install pterodactyl-ja.pteroext --enable
+          \`\`\`
+
+          更新するときは \`--replace\` を付けます。
+
+          \`\`\`sh
+          php artisan p:extension:install pterodactyl-ja.pteroext --replace
+          \`\`\`
+
+          ### 添付ファイル
+
+          | ファイル | 用途 |
+          |---|---|
+          | pterodactyl-ja.pteroext | 最新版を指す固定ファイル名の拡張パッケージ（Admin → Extensions または \`p:extension:install\` でインストール） |
+          | pterodactyl-ja-v${VERSION}.pteroext | 同じ内容のバージョン固定ファイル |
+          | SHA256SUMS.txt | 上記ファイルの SHA-256 チェックサム（\`sha256sum -c SHA256SUMS.txt\`） |
+
+          ビルド元: \`${GITHUB_SHA}\`
+          EOF
+          cat release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Pterodactyl-ja ${TAG}" --notes-file release-notes.md
+            gh release upload "$TAG" release-assets/* --clobber
+          elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            gh release create "$TAG" release-assets/* \
+              --title "Pterodactyl-ja ${TAG}" \
+              --notes-file release-notes.md \
+              --verify-tag
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Pterodactyl-ja ${TAG}" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA"
+          fi
+
+      - name: Show the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json url,assets --jq '{url: .url, assets: [.assets[] | {name: .name, size: .size}]}'
