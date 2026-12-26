@@ -163,7 +163,16 @@ function main() {
     const composerPath = join(ROOT, 'composer.json');
     if (existsSync(composerPath)) files.set('composer.json', composerPath);
 
-    const directories = [...RUNTIME_DIRS, ...Object.values(manifest.autoload ?? {})];
+    let manifestAutoload = manifest.autoload;
+    if (!manifestAutoload && existsSync(join(ROOT, 'composer.json'))) {
+        // Like p:extension:pack, fall back to composer.json's PSR-4 map when the manifest has none.
+        try {
+            manifestAutoload = JSON.parse(readFileSync(join(ROOT, 'composer.json'), 'utf8'))?.autoload?.['psr-4'] ?? {};
+        } catch {
+            manifestAutoload = {};
+        }
+    }
+    const directories = [...RUNTIME_DIRS, ...Object.values(manifestAutoload ?? {})];
     for (const directory of directories) {
         const normalized = String(directory).replaceAll('\\', '/').replace(/^\.?\/+|\/+$/g, '');
         if (!normalized || normalized.split('/').includes('..')) continue;
