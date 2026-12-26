@@ -7,7 +7,7 @@ import {
     translateWithin,
 } from '../src/client/dom-translator.js';
 import { sourceKeys } from '../src/client/source-keys.js';
-import { startGuestTranslation } from '../src/client/guest-layer.js';
+import { startGuestTranslation, stopGuestTranslation } from '../src/client/guest-layer.js';
 import { shouldTranslateAsGuest } from '../src/client/guest-detect.js';
 import { readFileSync } from 'node:fs';
 
@@ -1061,6 +1061,12 @@ test('detects guest pages where the panel sends no view overrides', () => {
         }),
         false,
     );
+    assert.equal(
+        shouldTranslateAsGuest({
+            SiteConfiguration: { extensions: [{ id: 'pterodactyl-ja', views: [] }] },
+        }),
+        true,
+    );
     assert.equal(shouldTranslateAsGuest({ PterodactylUser: { uuid: 'user-1' } }), false);
     assert.equal(
         shouldTranslateAsGuest({ SiteConfiguration: { extensions: [{ id: 'other', views: [] }] } }),
@@ -1267,8 +1273,305 @@ test('translates the table pager page numbers and the legacy footer', async () =
         assert.equal(pageSpan.getAttribute('aria-label'), '2 / 5 ページ');
         assert.equal(pageSpan.textText ?? pageSpan.textContent, '2 / 5 ページ');
         assert.equal(footer.textContent, '表示中 1～10 / 25 件の結果。');
+
+        // React rewrites the numbers and the English aria-label when the page count changes;
+        // the pager keeps its formatting instead of losing the unit.
+        pageSpan.textNodes[1].nodeValue = '1';
+        pageSpan.textNodes[3].nodeValue = '3';
+        pageSpan.setAttribute('aria-label', 'Page 1 of 3');
+        mutationCallback([{ type: 'attributes', target: pageSpan, attributeName: 'aria-label' }]);
+        assert.equal(pageSpan.getAttribute('aria-label'), '1 / 3 ページ');
+        assert.equal(pageSpan.textContent, '1 / 3 ページ');
     } finally {
         if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
         else globalThis.MutationObserver = originalMutationObserver;
     }
+});
+
+
+test('does not rewrite names or prose through action labels', () => {
+    const p = { tagName: 'P' };
+    const span = { tagName: 'SPAN' };
+    // A schedule or server named like an action stays untouched in visible text.
+    assert.equal(translateLabel('Delete old logs', p), 'Delete old logs');
+    assert.equal(translateLabel('Delete old logs', span), 'Delete old logs');
+    assert.equal(translateLabel('Copy of Survival', span), 'Copy of Survival');
+    assert.equal(translateLabel('Delete failed: disk full', p), 'Delete failed: disk full');
+    // Action labels still translate on accessible labels and action controls.
+    assert.equal(translateLabel('Delete old logs', { tagName: 'BUTTON' }, 'aria-label'), 'old logs を削除');
+    assert.equal(translateLabel('Copy of Survival', { tagName: 'BUTTON' }, 'aria-label'), 'of Survival をコピー');
+    // Quoted action labels on visible buttons still translate.
+    assert.equal(translateLabel('Delete "nightly"', { tagName: 'BUTTON' }), '「nightly」を削除');
+});
+
+test('inserts user-supplied names literally into templates', () => {
+    assert.equal(translateLabel('Edit a$&b', { tagName: 'BUTTON' }, 'aria-label'), 'a$&b を編集');
+    assert.equal(translateLabel('$$ name', { tagName: 'DIV', isTextBlock: true }), '$$ name');
+    assert.equal(
+        translateLabel('Delete a$$b', { tagName: 'BUTTON' }, 'aria-label'),
+        'a$$b を削除',
+    );
+});
+
+test('keeps constraint values in validation messages and leaves complex ones in English', () => {
+    const p = { tagName: 'P' };
+    assert.equal(
+        translateLabel('The start date must be a valid date after 2026-01-01.', p),
+        '2026-01-01 より後の日付を入力してください。',
+    );
+    assert.equal(translateLabel('The code does not match the format Y-m-d.', p), 'Y-m-d の形式と一致しません。');
+    assert.equal(
+        translateLabel('The avatar must be a file of type: png, jpg.', p),
+        'ファイルの種類は png, jpg のいずれかにしてください。',
+    );
+    assert.equal(
+        translateLabel('The expires at must be a valid date after or equal to 2024-01-01.', p),
+        '2024-01-01 以降の日付を入力してください。',
+    );
+    assert.equal(translateLabel('The name and slug must be different.', p), 'slug とは異なる値にしてください。');
+    assert.equal(
+        translateLabel('The port field is required when host is present.', p),
+        'host が present のとき必須です。',
+    );
+    // Conditional sentences whose several values cannot be carried safely stay in English.
+    assert.equal(
+        translateLabel('The name field is required when none of a, b are present.', p),
+        'The name field is required when none of a, b are present.',
+    );
+});
+
+test('protects title identities and keeps them after translation passes', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    let mutationCallback;
+    class TestMutationObserver {
+        constructor(callback) {
+            mutationCallback = callback;
+        }
+        observe() {}
+        disconnect() {}
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const root = {
+        parentElement: null,
+        contains: (element) => element === root || element.root === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const identity = makeElement('SPAN', root, root, {
+        text: 'Backups',
+        matchesText: false,
+        matchesAttribute: true,
+        values: { title: 'Backups' },
+    });
+    const action = makeElement('BUTTON', root, root, {
+        text: '',
+        matchesText: true,
+        matchesAttribute: true,
+        values: { title: 'Delete server', 'aria-label': 'Delete server' },
+    });
+    // A name-like title on a non-action label keeps its title.
+    const nameLabel = makeElement('SPAN', root, root, {
+        text: '',
+        matchesText: false,
+        matchesAttribute: true,
+        values: { title: 'Delete old logs' },
+    });
+
+    try {
+        translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        mutationCallback([{ type: 'childList', addedNodes: [identity, action, nameLabel] }]);
+        // A title/aria-label that repeats the visible text is never translated...
+        assert.equal(identity.getAttribute('title'), 'Backups');
+        // ...and a later title mutation does not let the text pass through either.
+        mutationCallback([{ type: 'attributes', target: identity, attributeName: 'title' }]);
+        assert.equal(identity.getAttribute('title'), 'Backups');
+        // Action controls still get their action labels translated.
+        assert.equal(action.getAttribute('title'), 'サーバーを削除');
+        assert.equal(action.getAttribute('aria-label'), 'サーバーを削除');
+        // Non-action titles keep the narrow patterns only (no action-label rewriting).
+        assert.equal(nameLabel.getAttribute('title'), 'Delete old logs');
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+test('keeps translating mutations inside an adopted modal-portal layer', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    class TestMutationObserver {
+        static instances = [];
+
+        constructor(callback) {
+            this.callback = callback;
+            this.targets = [];
+            this.disconnected = false;
+            TestMutationObserver.instances.push(this);
+        }
+        observe(target) {
+            this.targets.push(target);
+        }
+        disconnect() {
+            this.disconnected = true;
+        }
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const body = {
+        tagName: 'BODY',
+        nodeType: 1,
+        className: '',
+        attributes: [],
+        parentElement: null,
+        matches: () => false,
+    };
+    const root = {
+        parentElement: null,
+        ownerDocument: {
+            body,
+            querySelectorAll: (selector) => body.querySelectorAll(selector),
+        },
+        contains: (element) => element === root || element.root === root,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const modalPortal = makeElement('DIV', body, root, {
+        matchesText: false,
+        matchesAttribute: false,
+    });
+    Object.assign(modalPortal, {
+        id: 'modal-portal',
+        parentElement: body,
+        isConnected: true,
+        nodeType: 1,
+        querySelectorAll: () => [],
+    });
+    body.querySelectorAll = (selector) =>
+        selector === '#modal-portal,[data-sonner-toaster]' ? [modalPortal] : [];
+
+    try {
+        const stop = translateWithin(root);
+        await new Promise((resolve) => setImmediate(resolve));
+        // The adopted overlay layer is claimed and observed before any dialog opens in it.
+        assert.equal(TestMutationObserver.instances.length, 2);
+        assert.deepEqual(TestMutationObserver.instances[1].targets, [modalPortal]);
+        const portalObserver = TestMutationObserver.instances[1];
+
+        const wrapper = makeElement('DIV', modalPortal, root, {
+            matchesText: false,
+            matchesAttribute: false,
+        });
+        const heading = makeElement('SPAN', wrapper, root, {
+            text: 'Delete server',
+            matchesText: true,
+            matchesAttribute: false,
+        });
+        wrapper.querySelectorAll = (selector) =>
+            selector.includes('[data-sonner-toaster]') ? [] : [heading];
+
+        // A dialog is appended inside #modal-portal.
+        portalObserver.callback([
+            { type: 'childList', target: modalPortal, addedNodes: [wrapper], removedNodes: [] },
+        ]);
+        assert.equal(heading.textNode.nodeValue, translations[sourceKeys['Delete server']]);
+
+        // A later update inside the dialog is still in scope even though the dialog itself
+        // was never separately claimed.
+        const laterHeading = makeElement('SPAN', wrapper, root, {
+            text: 'New file',
+            matchesText: true,
+            matchesAttribute: false,
+        });
+        portalObserver.callback([
+            {
+                type: 'childList',
+                target: wrapper,
+                addedNodes: [laterHeading.textNode],
+                removedNodes: [],
+            },
+        ]);
+        assert.equal(laterHeading.textNode.nodeValue, translations['server.files.newFile']);
+        stop();
+        assert.equal(portalObserver.disconnected, true);
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+test('stops the guest layer when a layout layer takes over', async () => {
+    const originalMutationObserver = globalThis.MutationObserver;
+    class TestMutationObserver {
+        static instances = [];
+        constructor(callback) {
+            this.callback = callback;
+            this.disconnected = false;
+            TestMutationObserver.instances.push(this);
+        }
+        observe() {}
+        disconnect() {
+            this.disconnected = true;
+        }
+    }
+    globalThis.MutationObserver = TestMutationObserver;
+
+    const body = {
+        tagName: 'BODY',
+        nodeType: 1,
+        className: '',
+        attributes: [],
+        parentElement: null,
+        contains: (element) => element === body,
+        matches: () => false,
+        querySelectorAll: () => [],
+    };
+    const doc = { body };
+
+    try {
+        startGuestTranslation(doc);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(TestMutationObserver.instances.length, 1);
+        assert.equal(TestMutationObserver.instances[0].disconnected, false);
+
+        stopGuestTranslation(doc);
+        assert.equal(TestMutationObserver.instances[0].disconnected, true);
+
+        // The guest layer can start again on the same document (for example after sign out).
+        startGuestTranslation(doc);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(TestMutationObserver.instances.length, 2);
+        stopGuestTranslation(doc);
+        assert.equal(TestMutationObserver.instances[1].disconnected, true);
+    } finally {
+        if (originalMutationObserver === undefined) delete globalThis.MutationObserver;
+        else globalThis.MutationObserver = originalMutationObserver;
+    }
+});
+
+
+test('keeps embedded strong values and nested identity titles untranslated', () => {
+    const p = { tagName: 'P', ancestors: [{ role: 'dialog' }] };
+    // Names embedded in strong/b (delete confirmations, activity values) are never rewritten.
+    assert.equal(translateTextNode('Create Server', p, { tagName: 'STRONG' }), 'Create Server');
+    assert.equal(translateTextNode('New server', p, { tagName: 'B' }), 'New server');
+    // Static emphasis written directly in the Panel's JSX still translates.
+    assert.equal(translateTextNode('Danger!', p, { tagName: 'STRONG' }), translations[sourceKeys['Danger!']]);
+    assert.equal(
+        translateTextNode('All server data', p, { tagName: 'STRONG' }),
+        translations[sourceKeys['All server data']],
+    );
+    // A nested span whose title repeats its text is an identity as well.
+    assert.equal(
+        translateTextNode(
+            'Delete server',
+            { tagName: 'P' },
+            { tagName: 'SPAN', attributes: { title: 'Delete server' } },
+        ),
+        'Delete server',
+    );
+    assert.equal(
+        translateTextNode('Delete server', { tagName: 'P' }, { tagName: 'SPAN' }),
+        translations[sourceKeys['Delete server']],
+    );
 });

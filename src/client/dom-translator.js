@@ -166,7 +166,8 @@ function translateSubject(subject) {
 function fill(template, replacements) {
     let result = template;
     for (const [name, value] of Object.entries(replacements)) {
-        result = result.replaceAll(`{{${name}}}`, value);
+        // A function replacer inserts the value literally: names may contain $&, $$ or $`.
+        result = result.replaceAll(`{{${name}}}`, () => value);
     }
     return result;
 }
@@ -180,52 +181,25 @@ const VALIDATION_PATTERNS = [
     [/^The .+ must be an array\.$/, 'dynamic.validation.array'],
     [/^The .+ field must be true or false\.$/, 'dynamic.validation.boolean'],
     [/^The .+ is not a valid date\.$/, 'dynamic.validation.date'],
-    [/^The .+ must be a valid date after .+\.$/, 'dynamic.validation.dateAfter'],
-    [/^The .+ must be a valid date after or equal to .+\.$/, 'dynamic.validation.dateAfter'],
-    [/^The .+ must be a valid date before .+\.$/, 'dynamic.validation.dateBefore'],
-    [/^The .+ must be a valid date before or equal to .+\.$/, 'dynamic.validation.dateBefore'],
-    [/^The .+ must be a date after .+\.$/, 'dynamic.validation.dateAfter'],
-    [/^The .+ must be a date after or equal to .+\.$/, 'dynamic.validation.dateAfter'],
-    [/^The .+ must be a date before .+\.$/, 'dynamic.validation.dateBefore'],
-    [/^The .+ must be a date before or equal to .+\.$/, 'dynamic.validation.dateBefore'],
-    [/^The .+ does not match the format .+\.$/, 'dynamic.validation.dateFormat'],
-    [/^The .+ and .+ must be different\.$/, 'dynamic.validation.different'],
-    [/^The .+ must be between \d+ and \d+\.$/, 'dynamic.validation.betweenNumeric'],
-    [/^The .+ must be between \d+ and \d+ kilobytes\.$/, 'dynamic.validation.betweenFile'],
-    [/^The .+ must be between \d+ and \d+ characters\.$/, 'dynamic.validation.betweenString'],
-    [/^The .+ must have between \d+ and \d+ items\.$/, 'dynamic.validation.betweenArray'],
-    [/^The .+ must be between \d+ and \d+ digits\.$/, 'dynamic.validation.digitsBetween'],
-    [/^The .+ must be \d+ digits\.$/, 'dynamic.validation.digits'],
     [/^The .+ has invalid image dimensions\.$/, 'dynamic.validation.dimensions'],
     [/^The .+ field has a duplicate value\.$/, 'dynamic.validation.distinct'],
     [/^The selected .+ is invalid\.$/, 'dynamic.validation.exists'],
     [/^The .+ must be a file\.$/, 'dynamic.validation.file'],
     [/^The .+ must be an image\.$/, 'dynamic.validation.image'],
-    [/^The .+ field does not exist in .+\.$/, 'dynamic.validation.inArray'],
     [/^The .+ must be an integer\.$/, 'dynamic.validation.integer'],
     [/^The .+ must be a valid IP address\.$/, 'dynamic.validation.ip'],
     [/^The .+ must be a valid JSON string\.$/, 'dynamic.validation.json'],
-    [/^The .+ may not have more than \d+ items\.$/, 'dynamic.validation.maxArray'],
-    [/^The .+ must have at least \d+ items\.$/, 'dynamic.validation.minArray'],
-    [/^The .+ must be a file of type: .+\.$/, 'dynamic.validation.mimes'],
     [/^The .+ must be a number\.$/, 'dynamic.validation.numeric'],
     [/^The .+ field must be present\.$/, 'dynamic.validation.present'],
-    [/^The .+ field is required when .+ is .+\.$/, 'dynamic.validation.requiredIf'],
-    [/^The .+ field is required unless .+\.$/, 'dynamic.validation.requiredGeneric'],
-    [/^The .+ field is required when .+\.$/, 'dynamic.validation.requiredGeneric'],
-    [/^The .+ field is required when none of .+\.$/, 'dynamic.validation.requiredGeneric'],
-    [/^The .+ and .+ must match\.$/, 'dynamic.validation.same'],
-    [/^The .+ must be \d+ kilobytes\.$/, 'dynamic.validation.sizeFile'],
-    [/^The .+ must be \d+ characters\.$/, 'dynamic.validation.sizeString'],
-    [/^The .+ must contain \d+ items\.$/, 'dynamic.validation.sizeArray'],
-    [/^The .+ must be \d+\.$/, 'dynamic.validation.sizeNumeric'],
     [/^The .+ must be a string\.$/, 'dynamic.validation.string'],
     [/^The .+ must be a valid zone\.$/, 'dynamic.validation.timezone'],
     [/^The .+ has already been taken\.$/, 'dynamic.validation.unique'],
     [/^The .+ failed to upload\.$/, 'dynamic.validation.uploaded'],
 ];
 
-const LABEL_PATTERNS = [
+// Labels that open an action with a name ("Edit …", "Delete …"). Applied to accessible labels
+// and action controls only, never to prose or ordinary visible text where a name could match.
+const ATTRIBUTE_LABEL_PATTERNS = [
     [/^Sort (.+) (ascending|descending)$/, (match) =>
         fill(translations[match[2] === 'ascending' ? 'dynamic.labels.sortAsc' : 'dynamic.labels.sortDesc'], {
             subject: translateSubject(match[1]),
@@ -234,7 +208,7 @@ const LABEL_PATTERNS = [
         fill(translations['dynamic.labels.clearSort'], { subject: translateSubject(match[1]) })],
     [/^Unlock "(.+)"$/, (match) => fill(translations['dynamic.labels.unlock'], { name: match[1] })],
     [/^Restore "(.+)"$/, (match) => fill(translations['dynamic.labels.restore'], { name: match[1] })],
-    [/^Delete "(.+)"$/, (match) => fill(translations['dynamic.labels.delete'], { name: match[1] })],
+    [/^Delete "(.+)"$/, (match) => fill(translations['dynamic.labels.deleteQuoted'], { name: match[1] })],
     [/^More actions for (.+)$/, (match) => fill(translations['dynamic.labels.moreActions'], { name: match[1] })],
     [/^Select all unassigned allocations on (.+)$/, (match) =>
         fill(translations['dynamic.labels.selectAllUnassigned'], { name: match[1] })],
@@ -259,8 +233,17 @@ const LABEL_PATTERNS = [
     [/^Move item (\d+) down$/, (match) => fill(translations['dynamic.labels.moveItemDown'], { index: match[1] })],
     [/^Remove item (\d+)$/, (match) => fill(translations['dynamic.labels.removeItem'], { index: match[1] })],
     [/^Create "(.+)"$/, (match) => fill(translations['dynamic.labels.create'], { name: match[1] })],
+];
+
+// Narrow visible-text patterns: counts, quoted action labels and fixed message shapes whose
+// captured value is preserved (names are inserted, never treated as copy).
+const VISIBLE_MESSAGE_PATTERNS = [
+    [/^Unlock "(.+)"$/, (match) => fill(translations['dynamic.labels.unlock'], { name: match[1] })],
+    [/^Restore "(.+)"$/, (match) => fill(translations['dynamic.labels.restore'], { name: match[1] })],
+    [/^Delete "(.+)"$/, (match) => fill(translations['dynamic.labels.deleteQuoted'], { name: match[1] })],
+    [/^Create "(.+)"$/, (match) => fill(translations['dynamic.labels.create'], { name: match[1] })],
     [/^(\d+) extensions? needs? attention$/, (match) => fill(translations['dynamic.labels.attention'], { count: match[1] })],
-    [/^(\d+) selected$/, (match) => fill(translations['dynamic.labels.selected'], { count: match[1] })],
+    [/^(\d+) selected( tasks?)?$/, (match) => fill(translations['dynamic.labels.selected'], { count: match[1] })],
     [/^Node #(\d+)$/, (match) => fill(translations['dynamic.labels.nodeNumber'], { id: match[1] })],
     [/^Egg #(\d+)$/, (match) => fill(translations['dynamic.labels.eggNumber'], { id: match[1] })],
     [/^User #(\d+)$/, (match) => fill(translations['dynamic.labels.userNumber'], { id: match[1] })],
@@ -281,7 +264,6 @@ const LABEL_PATTERNS = [
         fill(translations['dynamic.labels.uploadFailedMultiple'], { count: match[1] })],
     [/^Unable to upload (.+)\.$/, (match) =>
         fill(translations['dynamic.labels.uploadFailedSingle'], { name: match[1] })],
-    [/^(\d+) selected tasks?$/, (match) => fill(translations['dynamic.labels.selected'], { count: match[1] })],
 ];
 
 const TOAST_PATTERNS = [
@@ -314,12 +296,29 @@ const TOAST_PATTERNS = [
     [/^(.+) has been detached from this mount\.$/, 'dynamic.toast.detachedFromMount'],
 ];
 
-function labelTranslation(source) {
-    for (const [pattern, replacement] of LABEL_PATTERNS) {
+function patternTranslation(source, patterns) {
+    for (const [pattern, replacement] of patterns) {
         const match = source.match(pattern);
         if (match) return replacement(match);
     }
     return null;
+}
+
+// Action labels are safe only on accessible labels and action controls, where a value is
+// always the target of the action and never prose.
+function labelTranslation(source) {
+    return patternTranslation(source, ATTRIBUTE_LABEL_PATTERNS) ?? visiblePatternTranslation(source);
+}
+
+function visiblePatternTranslation(source) {
+    return patternTranslation(source, VISIBLE_MESSAGE_PATTERNS);
+}
+
+function isActionControl(target) {
+    return (
+        String(target.tagName ?? '').toUpperCase() === 'BUTTON' ||
+        ['button', 'menuitem', 'option', 'tab'].includes(target.role)
+    );
 }
 
 function toastTranslation(source) {
@@ -461,6 +460,48 @@ function dynamicTranslation(source, target, attribute) {
                 const field = VALIDATION_FIELDS.get(sizedNumeric[1].toLowerCase()) ?? '';
                 return fill(translations['dynamic.validation.sizeNumeric'], { field, size: sizedNumeric[2] });
             }
+            // Messages that carry a constraint value keep that value in the translation.
+            const dateBound = source.match(
+                /^The .+ (?:field )?must be a (?:valid )?date (after|before)( or equal to)? (.+)\.$/,
+            );
+            if (dateBound) {
+                const key =
+                    dateBound[1] === 'after'
+                        ? dateBound[2]
+                            ? 'dynamic.validation.dateAfterOrEqual'
+                            : 'dynamic.validation.dateAfter'
+                        : dateBound[2]
+                          ? 'dynamic.validation.dateBeforeOrEqual'
+                          : 'dynamic.validation.dateBefore';
+                return fill(translations[key], { date: dateBound[3] });
+            }
+            const dateFormat = source.match(/^The .+ does not match the format (.+)\.$/);
+            if (dateFormat) {
+                return fill(translations['dynamic.validation.dateFormat'], { format: dateFormat[1] });
+            }
+            const different = source.match(/^The .+ and (.+) must be different\.$/);
+            if (different) {
+                return fill(translations['dynamic.validation.different'], { other: different[1] });
+            }
+            const inArray = source.match(/^The .+ field does not exist in (.+)\.$/);
+            if (inArray) {
+                return fill(translations['dynamic.validation.inArray'], { other: inArray[1] });
+            }
+            const mimes = source.match(/^The .+ must be a file of type: (.+)\.$/);
+            if (mimes) {
+                return fill(translations['dynamic.validation.mimes'], { values: mimes[1] });
+            }
+            const requiredIf = source.match(/^The .+ field is required when (.+) is (.+)\.$/);
+            if (requiredIf) {
+                return fill(translations['dynamic.validation.requiredIf'], {
+                    other: requiredIf[1],
+                    value: requiredIf[2],
+                });
+            }
+            const same = source.match(/^The .+ and (.+) must match\.$/);
+            if (same) {
+                return fill(translations['dynamic.validation.same'], { other: same[1] });
+            }
             for (const [pattern, key] of VALIDATION_PATTERNS) {
                 if (pattern.test(source) && translations[key]) return translations[key];
             }
@@ -468,8 +509,8 @@ function dynamicTranslation(source, target, attribute) {
             const toast = toastTranslation(source);
             if (toast) return toast;
         }
-        const label = labelTranslation(source);
-        if (label) return label;
+        const visible = visiblePatternTranslation(source);
+        if (visible) return visible;
         return null;
     }
     if (attribute === 'text' && target.role === 'tooltip') {
@@ -498,7 +539,7 @@ function dynamicTranslation(source, target, attribute) {
             .replace('{{total}}', showing[3]);
     }
 
-    const label = labelTranslation(source);
+    const label = attribute === 'aria-label' || isActionControl(target) ? labelTranslation(source) : visiblePatternTranslation(source);
     if (label) return label;
 
     return null;
@@ -517,26 +558,28 @@ function translatePaginationText(element, descriptor) {
         if (translatedPage) page = [label, translatedPage[1], translatedPage[2]];
     }
     if (page && tag === 'SPAN') {
-        const visible = String(element.textContent ?? '').trim();
-        if (/^Page\s+\d+\s+of\s+\d+$/.test(visible)) {
-            const walker = element.ownerDocument.createTreeWalker(element, 4);
-            const nodes = [];
-            let node;
-            while ((node = walker.nextNode())) nodes.push(node);
-            nodes.forEach((textNode, index) => {
-                const value = textNode.nodeValue ?? '';
-                const text = value.trim();
-                if (text === 'Page') {
-                    textNode.nodeValue = '';
-                } else if (text === 'of') {
-                    textNode.nodeValue = `${value.match(/^\s*/)?.[0] ?? ''}${translations['dynamic.pagination.totalSeparator']}${value.match(/\s*$/)?.[0] ?? ''}`;
-                } else if (index === nodes.length - 1 && text === page[2]) {
-                    textNode.nodeValue = `${value.match(/^\s*/)?.[0] ?? ''}${text}${translations['dynamic.pagination.pageSuffix']}${value.match(/\s*$/)?.[0] ?? ''}`;
-                }
-            });
-            return true;
-        }
-        return false;
+        const walker = element.ownerDocument.createTreeWalker(element, 4);
+        const nodes = [];
+        let node;
+        while ((node = walker.nextNode())) nodes.push(node);
+        const numericNodes = [];
+        nodes.forEach((textNode) => {
+            const value = textNode.nodeValue ?? '';
+            const text = value.trim();
+            if (text === 'Page') {
+                textNode.nodeValue = '';
+            } else if (text === 'of' || text === '/') {
+                textNode.nodeValue = `${value.match(/^\s*/)?.[0] ?? ''}${translations['dynamic.pagination.totalSeparator']}${value.match(/\s*$/)?.[0] ?? ''}`;
+            } else if (/^\d+$/.test(text)) {
+                numericNodes.push(textNode);
+            }
+        });
+        if (numericNodes.length < 2) return false;
+        const totalNode = numericNodes[numericNodes.length - 1];
+        const value = totalNode.nodeValue ?? '';
+        const total = value.trim().replace(/\s*ページ$/, '');
+        totalNode.nodeValue = `${value.match(/^\s*/)?.[0] ?? ''}${total}${translations['dynamic.pagination.pageSuffix']}${value.match(/\s*$/)?.[0] ?? ''}`;
+        return true;
     }
 
     // The aria-label may already have been translated by an earlier record in
@@ -764,8 +807,29 @@ export function translateLabel(source, target, attribute = null) {
     return source;
 }
 
+// Static emphasis written directly in the Panel's JSX. Everything else inside <strong>/<b>
+// is a value embedded by the Panel (user, server, egg or file names), which must stay as is.
+const STATIC_EMPHASIS_TEXT = new Set([
+    'All server data',
+    'Danger!',
+    'Input Rules:',
+    'New location:',
+    'Note: Wings must be restarted for the configuration file changes to take effect',
+    'Startup Variable:',
+    'This could overwrite server data.',
+    'you entirely trust the user you are inviting',
+]);
+
 export function translateTextNode(source, target, textParent) {
     if (!textParent || hasDeniedAncestor(textParent)) return source;
+    if (typeof source === 'string') {
+        const trimmed = source.trim();
+        if (matchesTitleText(trimmed, textParent)) return source;
+        const parentTag = String(textParent.tagName ?? '').toUpperCase();
+        if ((parentTag === 'STRONG' || parentTag === 'B') && !STATIC_EMPHASIS_TEXT.has(trimmed)) {
+            return source;
+        }
+    }
     return translateLabel(source, target, target.role === 'tooltip' ? 'text' : null);
 }
 
@@ -795,9 +859,15 @@ function translateAttributes(element, root) {
     if (typeof element.getAttribute === 'function' && element.getAttribute('aria-label')) {
         translatePaginationText(element, descriptor);
     }
+    const visibleText = typeof element.textContent === 'string' ? element.textContent.trim() : '';
     for (const attribute of OBSERVED_ATTRIBUTES) {
         const value = element.getAttribute(attribute);
         if (value === null) continue;
+        // A title or accessible name that repeats the visible text marks an identity
+        // (node, server, user or file name), not interface copy.
+        if ((attribute === 'title' || attribute === 'aria-label') && visibleText && visibleText === value.trim()) {
+            continue;
+        }
         const translated = translateLabel(value, descriptor, attribute);
         if (translated !== value) element.setAttribute(attribute, translated);
     }
@@ -819,14 +889,17 @@ const OBSERVED_OPTIONS = {
     subtree: true,
 };
 
-function portalOf(element) {
-    return element?.closest?.(PORTAL_SELECTOR) ?? null;
-}
-
 function isWithinTranslationScope(element, root) {
     if (root.contains?.(element)) return true;
-    const portal = portalOf(element);
-    return Boolean(portal && claimedPortals.get(portal) === root);
+    // A claimed portal also covers everything nested inside it (for example a dialog opened
+    // inside the adopted #modal-portal layer), while a portal owned by another root stays out.
+    let current = element;
+    while (current) {
+        const owner = claimedPortals.get(current);
+        if (owner) return owner === root;
+        current = current.parentElement;
+    }
+    return false;
 }
 
 function portalsIn(node) {
