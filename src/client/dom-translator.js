@@ -562,7 +562,9 @@ function translatePaginationText(element, descriptor) {
         const nodes = [];
         let node;
         while ((node = walker.nextNode())) nodes.push(node);
-        const numericNodes = [];
+        const numericNodes = nodes.filter((textNode) => /^\d+$/.test((textNode.nodeValue ?? '').trim()));
+        // Only touch the text once the element is confirmed to be a pager (two numbers).
+        if (numericNodes.length < 2) return false;
         nodes.forEach((textNode) => {
             const value = textNode.nodeValue ?? '';
             const text = value.trim();
@@ -570,11 +572,8 @@ function translatePaginationText(element, descriptor) {
                 textNode.nodeValue = '';
             } else if (text === 'of' || text === '/') {
                 textNode.nodeValue = `${value.match(/^\s*/)?.[0] ?? ''}${translations['dynamic.pagination.totalSeparator']}${value.match(/\s*$/)?.[0] ?? ''}`;
-            } else if (/^\d+$/.test(text)) {
-                numericNodes.push(textNode);
             }
         });
-        if (numericNodes.length < 2) return false;
         const totalNode = numericNodes[numericNodes.length - 1];
         const value = totalNode.nodeValue ?? '';
         const total = value.trim().replace(/\s*ページ$/, '');

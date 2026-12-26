@@ -1264,11 +1264,19 @@ test('translates the table pager page numbers and the legacy footer', async () =
         matchesText: true,
         matchesAttribute: false,
     });
+    // Not a pager: an aria-label that looks like one must not rewrite unrelated text.
+    const notPager = makeElement('SPAN', root, root, {
+        texts: ['Hi ', 'there'],
+        matchesText: false,
+        matchesAttribute: true,
+        values: { 'aria-label': 'Page 1 of 2' },
+    });
 
     try {
         translateWithin(root);
         await new Promise((resolve) => setImmediate(resolve));
-        mutationCallback([{ type: 'childList', addedNodes: [pageSpan, footer] }]);
+        mutationCallback([{ type: 'childList', addedNodes: [pageSpan, footer, notPager] }]);
+        assert.equal(notPager.textContent, 'Hi there');
 
         assert.equal(pageSpan.getAttribute('aria-label'), '2 / 5 ページ');
         assert.equal(pageSpan.textText ?? pageSpan.textContent, '2 / 5 ページ');
