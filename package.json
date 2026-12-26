@@ -10,7 +10,8 @@
         "build": "vite build",
         "typecheck": "tsc --noEmit",
         "test": "node --test",
-        "check": "npm run test && npm run typecheck && npm run build"
+        "check": "npm run test && npm run typecheck && npm run build",
+        "pack": "node scripts/pack-pteroext.mjs"
     },
     "devDependencies": {
         "@pterodactyl/sdk": "2.0.0",
