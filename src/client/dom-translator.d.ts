@@ -4,6 +4,7 @@ export interface ElementDescriptor {
     className?: string;
     attributes?: Record<string, string>;
     isContentEditable?: boolean;
+    isTextBlock?: boolean;
     ancestors?: ElementDescriptor[];
 }
 
