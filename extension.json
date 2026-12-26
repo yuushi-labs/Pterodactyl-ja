@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/pterodactyl/panel/v2.0.0/packages/sdk/manifest.schema.json",
     "id": "pterodactyl-ja",
     "name": "Pterodactyl Japanese",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "description": "Japanese UI localization for Pterodactyl Panel, with built-in GitHub Releases auto-update.",
     "author": "yuushi-labs",
     "icon": "languages",

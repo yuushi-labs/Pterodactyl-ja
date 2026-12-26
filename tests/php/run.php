@@ -173,5 +173,55 @@ check('unsafe html_url falls back to releases page', (static function () use ($r
     return $parsed['html_url'] === ReleaseUrlPolicy::RELEASES_PAGE_URL;
 })());
 
+// --- Schedule chains (regression: withoutOverlapping needs name first) ------
+// Laravel's Event::withoutOverlapping() throws
+// "A scheduled event name is required to prevent overlapping. Use the 'name' method
+// before 'withoutOverlapping'." unless the event has a name (description) first.
+// v1.1.0 crashed the panel scheduler this way, so every ->withoutOverlapping( call
+// under src/ must be preceded by ->name('...') in the same chained call.
+$chainsBeforeWithoutOverlapping = static function (string $source): array {
+    $chains = [];
+    $offset = 0;
+    while (($position = strpos($source, '->withoutOverlapping(', $offset)) !== false) {
+        $semicolon = strrpos(substr($source, 0, $position), ';');
+        $start = $semicolon === false ? 0 : $semicolon + 1;
+        $chains[] = substr($source, $start, $position - $start);
+        $offset = $position + 1;
+    }
+
+    return $chains;
+};
+
+$phpSourceFiles = [];
+$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__.'/../../src', FilesystemIterator::SKIP_DOTS));
+foreach ($iterator as $file) {
+    if ($file->isFile() && $file->getExtension() === 'php') {
+        $phpSourceFiles[] = $file->getPathname();
+    }
+}
+sort($phpSourceFiles);
+
+$withoutOverlappingCalls = 0;
+foreach ($phpSourceFiles as $phpSourceFile) {
+    $source = (string) file_get_contents($phpSourceFile);
+    foreach ($chainsBeforeWithoutOverlapping($source) as $chain) {
+        $withoutOverlappingCalls++;
+        check(
+            basename($phpSourceFile).': ->name(...) is called before ->withoutOverlapping(',
+            preg_match('/->name\(\s*([\'"])[^\'"]+\1\s*\)/', $chain) === 1,
+        );
+    }
+}
+check('at least one withoutOverlapping schedule exists', $withoutOverlappingCalls >= 1);
+
+$providerSource = (string) file_get_contents(__DIR__.'/../../src/PterodactylJaServiceProvider.php');
+$namedAutoUpdate = false;
+foreach ($chainsBeforeWithoutOverlapping($providerSource) as $chain) {
+    if (preg_match('/->name\(\s*([\'"])pterodactyl-ja:auto-update\1\s*\)/', $chain) === 1) {
+        $namedAutoUpdate = true;
+    }
+}
+check('daily auto-update schedule is named pterodactyl-ja:auto-update before withoutOverlapping', $namedAutoUpdate);
+
 echo sprintf("%d checks, %d failures\n", $tests, count($failures));
 exit($failures === [] ? 0 : 1);

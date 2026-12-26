@@ -37,10 +37,11 @@ final class PterodactylJaServiceProvider extends ExtensionProvider
         ]));
 
         // Daily check (and auto-update only when the toggle is ON).
+        // Laravel requires a name (description) on the event before withoutOverlapping().
         $this->registerSchedule(function (Schedule $schedule): void {
             $schedule->call(static function (): void {
                 app(UpdateManager::class)->runScheduled();
-            })->daily()->withoutOverlapping();
+            })->name('pterodactyl-ja:auto-update')->daily()->withoutOverlapping();
         });
     }
 }

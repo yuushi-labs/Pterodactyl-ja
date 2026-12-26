@@ -36,8 +36,8 @@ const RESERVED_ADMIN_API_SEGMENTS = ['settings', 'icon', 'enable', 'disable', 'f
 
 const SCREEN_PATH_PATTERN = /^[a-z][a-z0-9-]*(?:\/(?:[a-z][a-z0-9-]*|\$[a-zA-Z][a-zA-Z0-9_]*))*$/;
 
-test('extension.json and package.json versions match at 1.1.0', () => {
-    assert.equal(manifest.version, '1.1.0');
+test('extension.json and package.json versions match at 1.1.1', () => {
+    assert.equal(manifest.version, '1.1.1');
     assert.equal(pkg.version, manifest.version);
 });
 
