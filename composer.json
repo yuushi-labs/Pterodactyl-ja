@@ -1,0 +1,17 @@
+{
+    "name": "yuushi-labs/pterodactyl-ja",
+    "description": "Japanese UI localization extension for Pterodactyl Panel v2, with GitHub Releases auto-update.",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.3"
+    },
+    "autoload": {
+        "psr-4": {
+            "YuushiLabs\\PterodactylJa\\": "src/"
+        }
+    },
+    "config": {
+        "autoloader-suffix": "PterodactylJaExtension"
+    }
+}

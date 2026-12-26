@@ -1,6 +1,8 @@
 import ja from '../../locales/ja.json' with { type: 'json' };
 import { sourceKeys } from './source-keys.js';
 import { ownsObserver, registerObserver } from './observer-registry.js';
+import { EXTENSION_ID } from './guest-detect.js';
+import { createFooterBrand } from './footer-brand.js';
 
 const ALLOWED_ROLES = new Set(['alert', 'button', 'menuitem', 'option', 'status', 'tab', 'tooltip']);
 const ALLOWED_TEXT_TAGS = new Set([
@@ -957,9 +959,17 @@ function translate(subtree, root = subtree) {
     }
 }
 
-export function translateWithin(root) {
+export function translateWithin(root, options = {}) {
     const body = root.ownerDocument?.body ?? null;
     const maps = portalMapsFor(root);
+    const footer = options.footer === false
+        ? null
+        : createFooterBrand({
+              extensionId: options.extensionId ?? EXTENSION_ID,
+              window: options.window,
+              fetchImpl: options.fetchImpl,
+          });
+    const applyFooter = () => footer?.apply(root);
 
     function observePortal(portal, host) {
         if (host && host !== portal) {
@@ -1062,6 +1072,9 @@ export function translateWithin(root) {
             }
         }
         if (removedPortals.length) releasePortals(removedPortals);
+        // Keeps the "Yuushi-Labs 2026" line below Pterodactyl's copyright on every page
+        // (idempotent: it is re-checked on each mutation batch).
+        applyFooter();
     }
 
     const observer = new MutationObserver(handleRecords);
@@ -1076,9 +1089,12 @@ export function translateWithin(root) {
             if (!ownsObserver(root, observer)) return;
             adoptPersistentLayers();
             translate(root);
+            applyFooter();
+            void footer?.startYearDetection(root);
         });
     });
     return () => {
+        footer?.stop();
         stop();
         const references = (rootReferences.get(root) ?? 1) - 1;
         rootReferences.set(root, references);

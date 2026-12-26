@@ -2,11 +2,18 @@
     "$schema": "https://raw.githubusercontent.com/pterodactyl/panel/v2.0.0/packages/sdk/manifest.schema.json",
     "id": "pterodactyl-ja",
     "name": "Pterodactyl Japanese",
-    "version": "1.0.0",
-    "description": "Japanese UI localization for Pterodactyl Panel.",
+    "version": "1.1.0",
+    "description": "Japanese UI localization for Pterodactyl Panel, with built-in GitHub Releases auto-update.",
+    "author": "yuushi-labs",
+    "icon": "languages",
+    "provider": "YuushiLabs\\PterodactylJa\\PterodactylJaServiceProvider",
+    "autoload": {
+        "YuushiLabs\\PterodactylJa\\": "src/"
+    },
     "requires": {
         "panel": "^2.0.0",
-        "sdk": ">=2.0.0 <3.0"
+        "sdk": ">=2.0.0 <3.0",
+        "php": "^8.3"
     },
     "ui": {
         "entry": "dist/client.js",
@@ -14,6 +21,18 @@
         "views": [
             "layout.app",
             "layout.auth"
+        ],
+        "screens": [
+            {
+                "id": "pterodactyl-ja-updater",
+                "area": "admin",
+                "path": "pterodactyl-ja",
+                "nav": {
+                    "label": "日本語化アップデート",
+                    "icon": "refresh-cw",
+                    "order": 95
+                }
+            }
         ]
     }
 }

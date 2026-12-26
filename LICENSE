@@ -1,0 +1,92 @@
+yuushi-labs Non-Commercial License (Version 1.0)
+
+Copyright (c) 2026 yuushi-labs
+
+This license applies to the software and associated documentation files (the
+"Software") in this repository. By using, viewing, copying, or modifying the
+Software, you agree to the terms below.
+
+1. Permitted Use
+
+   You may use, view, copy, study, and modify the Software for personal and
+   non-commercial purposes only, provided that:
+
+   (a) this copyright notice, this license text, and the attribution to
+       "yuushi-labs" are kept intact in all copies and substantial portions of
+       the Software; and
+
+   (b) any modified version is clearly marked as modified and is not presented
+       as the original Software.
+
+2. Prohibited Use
+
+   Without the prior written permission of the copyright holder, you may not:
+
+   (a) use the Software for any commercial purpose, including incorporating it
+       into any product or service that is sold, monetized, or offered for a
+       fee (including paid hosting and paid services);
+
+   (b) sell, trade, license, transfer, rent, or otherwise distribute the
+       Software or any derivative work for payment or any other consideration;
+
+   (c) remove, alter, or obscure this copyright notice, the attribution to
+       "yuushi-labs", or this license text; or
+
+   (d) claim authorship of the Software, or misrepresent that you created it
+       (including presenting the Software or a derivative work as your own
+       original work).
+
+3. No Warranty and Limitation of Liability
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+   IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+-------------------------------------------------------------------------------
+Japanese reference translation (for information only; the English text above
+governs in case of any discrepancy)
+
+yuushi-labs 非商用ライセンス（バージョン 1.0）
+
+Copyright (c) 2026 yuushi-labs
+
+本ライセンスは、本リポジトリ内のソフトウェアおよび関連するドキュメント
+（以下「本ソフトウェア」）に適用されます。本ソフトウェアを使用・閲覧・複製・
+改変した場合、以下の条件に同意したものとみなします。
+
+1. 許可される利用
+
+   次の条件を満たす場合に限り、個人・非商用目的で本ソフトウェアを利用・閲覧・
+   複製・学習・改変できます。
+
+   (a) 本ソフトウェアのすべての複製物および重要な部分に、この著作権表示・
+       本ライセンス本文・作者名「yuushi-labs」をそのまま保持すること。
+
+   (b) 改変した場合は改変した旨を明示し、原本であるかのように提示しないこと。
+
+2. 禁止される利用
+
+   著作権者の事前の書面による許可がない限り、次の行為はできません。
+
+   (a) 商用利用（販売・収益化・有料で提供される製品やサービス、有料ホスティング
+       等への組み込みを含む）。
+
+   (b) 本ソフトウェアまたは改変物の売買・取引・ライセンス供与・有償での譲渡・
+       貸与・再配布。
+
+   (c) この著作権表示・作者名「yuushi-labs」・本ライセンス表示の削除・改変・
+       隠蔽。
+
+   (d) 自作発言（本ソフトウェアまたは改変物を自身が作成したと偽る行為、自分の
+       オリジナル作品として提示する行為を含む）。
+
+3. 無保証・免責
+
+   本ソフトウェアは「現状のまま（AS IS）」提供され、明示・黙示を問わず、商品性・
+   特定目的への適合性・非侵害性を含むいかなる保証も行いません。契約・不法行為・
+   その他を問わず、本ソフトウェアまたはその使用・その他の取扱いから生じるいかなる
+   請求・損害・その他の責任についても、著作権者は一切責任を負いません。
